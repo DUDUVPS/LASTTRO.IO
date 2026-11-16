@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="LASTTRO">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <title>LASTTRO | Gestao pessoal</title>
+  <title>LASTTRO | Gestão pessoal</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Rajdhani:wght@500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
@@ -26,7 +26,7 @@
     <div class="login-panel">
       <div class="login-brand">
         <img src="/assets/logo-nome.png?v=4" alt="LASTTRO">
-        <span>gestao pessoal</span>
+        <span>gestão pessoal</span>
       </div>
       <p class="form-error" id="loginError"></p>
       <button class="google-button" id="googleLoginButton" type="button"><i class="fa-brands fa-google"></i><span>Entrar com Google</span></button>
@@ -41,11 +41,11 @@
       </div>
 
       <nav class="nav">
-        <button class="nav-item active" data-page="overview"><i class="fa-solid fa-grip"></i><span>Visao geral</span></button>
+        <button class="nav-item active" data-page="overview"><i class="fa-solid fa-grip"></i><span>Visão geral</span></button>
         <button class="nav-item" data-page="finance"><i class="fa-regular fa-credit-card"></i><span>Financeiro</span></button>
         <button class="nav-item" data-page="goals"><i class="fa-regular fa-circle-dot"></i><span>Metas</span></button>
         <button class="nav-item" data-page="work"><i class="fa-solid fa-graduation-cap"></i><span>Faculdade</span></button>
-        <button class="nav-item" data-page="calendar"><i class="fa-regular fa-calendar-days"></i><span>Calendario</span></button>
+        <button class="nav-item" data-page="calendar"><i class="fa-regular fa-calendar-days"></i><span>Calendário</span></button>
         <div class="nav-sub" id="workSubnav">
           <button class="nav-sub-item active" data-work-nav="tarefas"><i class="fa-solid fa-table-columns"></i><span>Tarefas</span></button>
           <button class="nav-sub-item" data-work-nav="estudos"><i class="fa-solid fa-book-open-reader"></i><span>Estudos</span></button>
@@ -72,11 +72,11 @@
           <i class="fa-solid fa-bars"></i>
         </button>
         <div>
-          <h1 id="pageTitle">Visao geral</h1>
-          <p id="pageSubtitle">maio de 2026</p>
+          <h1 id="pageTitle">Visão geral</h1>
+          <p id="pageSubtitle">Mês atual</p>
         </div>
         <button class="icon-button privacy-toggle" id="privacyToggle" type="button" aria-label="Ocultar valores" aria-pressed="false" title="Ocultar valores"><i class="fa-regular fa-eye"></i></button>
-        <button class="icon-button notification-button" id="notificationButton" type="button" aria-label="Notificacoes">
+        <button class="icon-button notification-button" id="notificationButton" type="button" aria-label="Notificações">
           <i class="fa-regular fa-bell"></i>
           <span id="notificationCount">0</span>
         </button>
@@ -86,7 +86,7 @@
         <div class="view active" id="view-overview">
           <section class="agenda-panel overview-agenda">
             <div class="panel-title-row">
-              <div><div class="section-kicker">Calendario</div><div class="panel-title">Proximos compromissos</div></div>
+              <div><div class="section-kicker">Calendário</div><div class="panel-title">Próximos compromissos</div></div>
               <span id="agendaCount">0 itens</span>
             </div>
             <div id="agendaList" class="agenda-list"></div>
@@ -103,13 +103,17 @@
                 <strong class="red" data-summary="gastos">R$0</strong>
               </article>
               <article>
-                <span><i class="fa-solid fa-equals"></i> Saldo</span>
+                <span><i class="fa-solid fa-wallet"></i> Saldo disponível</span>
                 <strong class="yellow" data-summary="saldo">R$0</strong>
               </article>
               <article>
-                <span><i class="fa-solid fa-building-columns"></i> Patrimonio</span>
-                <strong data-summary="patrimonio">R$0</strong>
+                <span><i class="fa-solid fa-equals"></i> Resultado do mês</span>
+                <strong data-summary="resultadoMes">R$0</strong>
               </article>
+            </div>
+            <div class="overview-patrimony hidden" id="overviewPatrimony">
+              <span><i class="fa-solid fa-building-columns"></i> Patrimônio</span>
+              <strong data-summary="patrimonio">R$0</strong>
             </div>
             <div class="balance-track"><span id="balanceTrack"></span></div>
           </section>
@@ -118,17 +122,17 @@
             <button class="metric-card" data-go="finance">
               <span>Receitas</span>
               <strong data-summary="entradas">R$0</strong>
-              <small>este mes</small>
+              <small>este mês</small>
             </button>
             <button class="metric-card" data-go="finance">
               <span>Despesas</span>
               <strong class="red" data-summary="gastos">R$0</strong>
-              <small>este mes</small>
+              <small>este mês</small>
             </button>
             <button class="metric-card" data-go="goals">
               <span>Metas ativas</span>
               <strong data-summary="metasAtivas">0</strong>
-              <small><span data-summary="metasConcluidas">0</span> concluidas</small>
+              <small><span data-summary="metasConcluidas">0</span> concluídas</small>
             </button>
             <button class="metric-card" data-go="work">
               <span>Faculdade</span>
@@ -139,10 +143,10 @@
 
           <section class="dashboard-grid">
             <article class="panel">
-              <div class="panel-title">Saidas e investimentos</div>
+              <div class="panel-title">Saídas e investimentos</div>
               <div class="overview-chart-grid">
                 <div class="overview-chart-card">
-                  <span>Saidas</span>
+                  <span>Saídas</span>
                   <div class="chart-row">
                     <div class="chart-box"><canvas id="categoryChart"></canvas></div>
                     <div id="categoryLegend" class="legend"></div>
@@ -164,7 +168,7 @@
             </article>
 
             <article class="panel">
-              <div class="panel-title">Ultimas movimentacoes</div>
+              <div class="panel-title">Últimas movimentações</div>
               <div id="latestTransactions" class="stack"></div>
             </article>
 
@@ -179,14 +183,14 @@
           <section class="section-head">
             <div>
               <h2>Financeiro</h2>
-              <p>Movimentacoes, contas, investimentos e seu banco pessoal.</p>
+              <p>Movimentações, contas, investimentos e seu banco pessoal.</p>
             </div>
             <button class="primary-button" id="financePrimaryAction" data-modal="account"><i class="fa-solid fa-credit-card"></i><span>Banco</span></button>
           </section>
 
           <section class="finance-values">
             <article class="finance-balance-card">
-              <span>Disponivel agora</span>
+              <span>Disponível agora</span>
               <strong data-summary="disponivelTotal">R$0</strong>
               <small>contas + dinheiro guardado no Lastro Bank</small>
               <div class="value-chip-row">
@@ -196,31 +200,31 @@
             </article>
             <div class="finance-value-grid">
               <article class="finance-total-card">
-                <span>Fatura dos cartoes</span>
+                <span>Fatura dos cartões</span>
                 <strong class="red" data-summary="cartoesTotal">R$0</strong>
-                <small>valor usado nos cartoes</small>
+                <small>valor usado nos cartões</small>
               </article>
               <article class="finance-total-card">
-                <span>Despesas do mes</span>
+                <span>Despesas do mês</span>
                 <strong class="red" data-summary="gastos">R$0</strong>
-                <small>saidas registradas</small>
+                <small>saídas registradas</small>
               </article>
               <article class="finance-total-card">
                 <span>Investido</span>
                 <strong class="blue" data-summary="carteiraInvestimentos">R$0</strong>
                 <small>carteira separada</small>
               </article>
-              <article class="finance-total-card">
-                <span>Patrimonio</span>
+              <article class="finance-total-card" id="financePatrimony">
+                <span>Patrimônio</span>
                 <strong class="yellow" data-summary="patrimonio">R$0</strong>
-                <small>visao consolidada</small>
+                <small>visão consolidada</small>
               </article>
             </div>
           </section>
 
           <div class="finance-tabs">
             <button class="finance-tab active" data-finance-tab="account"><i class="fa-regular fa-credit-card"></i><span>Conta</span></button>
-            <button class="finance-tab" data-finance-tab="movements"><i class="fa-solid fa-arrow-right-arrow-left"></i><span>Movimentacoes</span></button>
+            <button class="finance-tab" data-finance-tab="movements"><i class="fa-solid fa-arrow-right-arrow-left"></i><span>Movimentações</span></button>
             <button class="finance-tab" data-finance-tab="investments"><i class="fa-solid fa-chart-line"></i><span>Investimentos</span></button>
             <button class="finance-tab" data-finance-tab="bank"><i class="fa-solid fa-building-columns"></i><span>Lastro Bank</span></button>
           </div>
@@ -233,7 +237,7 @@
             <section class="account-overview" id="accountsOverview"></section>
             <section class="accounts-panel">
               <div class="panel-title-row">
-                <div class="panel-title">Saldo e cartao de credito</div>
+                <div class="panel-title">Saldo e cartão de crédito</div>
                 <span id="accountsCardsCount">0 itens</span>
               </div>
               <div id="accountsCardsList" class="account-card-grid unified"></div>
@@ -242,20 +246,20 @@
 
           <div class="finance-panel" id="finance-tab-movements">
             <div class="movement-period">
-              <label>Mes das movimentacoes<input id="transactionMonth" type="month"></label>
+              <label>Mês das movimentações<input id="transactionMonth" type="month"></label>
             </div>
             <section class="finance-insights" id="financeInsights"></section>
 
             <section class="report-panel">
               <div class="list-header">
-                <span>Relatorio do mes</span>
-                <span id="reportPeriod">Mes atual</span>
+                <span>Relatório do mês</span>
+                <span id="reportPeriod">Mês atual</span>
               </div>
               <div id="financeReport" class="report-grid"></div>
               <article class="report-chart-panel">
                 <div class="panel-title-row">
-                  <div class="panel-title">Evolucao dos ultimos 6 meses</div>
-                  <span>entradas, saidas e resultado</span>
+                  <div class="panel-title">Evolução dos últimos 6 meses</div>
+                  <span>entradas, saídas e resultado</span>
                 </div>
                 <div class="report-chart-wrap"><canvas id="monthlyTrendChart"></canvas></div>
               </article>
@@ -280,7 +284,7 @@
             <div class="filter-group">
               <button class="filter active" data-filter="todos">Todos</button>
               <button class="filter" data-filter="entrada">Entradas</button>
-              <button class="filter" data-filter="saida">Saidas</button>
+              <button class="filter" data-filter="saida">Saídas</button>
             </div>
 
             <section class="category-panel">
@@ -292,7 +296,7 @@
             </section>
 
             <div class="list-header">
-              <span id="transactionsCount">0 transacoes</span>
+              <span id="transactionsCount">0 transações</span>
               <span id="transactionsTotal">R$0</span>
             </div>
             <div id="transactionsList" class="list"></div>
@@ -314,12 +318,12 @@
             <section class="investment-overview">
               <div id="investmentHero" class="investment-hero"></div>
               <article class="investment-chart-panel">
-                <div class="panel-title">Distribuicao por tipo</div>
+                <div class="panel-title">Distribuição por tipo</div>
                 <div class="investment-chart-wrap"><canvas id="investmentTypeChart"></canvas></div>
                 <div id="investmentTypeLegend" class="legend"></div>
               </article>
               <article class="investment-chart-panel">
-                <div class="panel-title">Maiores posicoes</div>
+                <div class="panel-title">Maiores posições</div>
                 <div class="investment-bar-list" id="investmentBars"></div>
               </article>
             </section>
@@ -339,7 +343,7 @@
               </div>
             </article>
             <div class="list-header">
-              <span>Retiradas e devolucoes</span>
+              <span>Retiradas e devoluções</span>
               <span id="bankOpenTotal">R$0 em aberto</span>
             </div>
             <div id="bankWithdrawalsList" class="list"></div>
@@ -363,7 +367,7 @@
           <section class="section-head">
             <div>
               <h2>Faculdade</h2>
-              <p>Organize provas, trabalhos e anotacoes por materia.</p>
+              <p>Organize provas, trabalhos e anotações por matéria.</p>
             </div>
             <button class="primary-button" data-modal="work"><i class="fa-solid fa-plus"></i><span>Item</span></button>
           </section>
@@ -379,14 +383,14 @@
                 <div id="pendingWorkList" class="work-card-grid" data-work-status="andamento"></div>
               </article>
               <article class="kanban-column" data-work-status="concluido">
-                <div class="panel-title">Concluido</div>
+                <div class="panel-title">Concluído</div>
                 <div id="doneWorkList" class="work-card-grid" data-work-status="concluido"></div>
               </article>
             </section>
           </section>
           <section class="work-panel" id="work-tab-estudos">
             <div class="list-header">
-              <span>Estudos e materias</span>
+              <span>Estudos e matérias</span>
               <button class="pill-button" data-modal="work" data-work-kind="Estudo"><i class="fa-solid fa-plus"></i><span>Registrar estudo</span></button>
             </div>
             <section class="study-overview" id="studyOverview"></section>
@@ -397,17 +401,17 @@
 
         <div class="view" id="view-calendar">
           <section class="section-head">
-            <div><h2>Calendario</h2><p>Seus compromissos e prazos em um so lugar.</p></div>
+            <div><h2>Calendário</h2><p>Seus compromissos e prazos em um só lugar.</p></div>
             <button class="pill-button" id="connectCalendarButton" type="button"><i class="fa-brands fa-google"></i><span>Conectar Google Agenda</span></button>
           </section>
           <div class="calendar-toolbar">
-            <button class="icon-button" id="previousCalendarMonth" type="button" aria-label="Mes anterior"><i class="fa-solid fa-chevron-left"></i></button>
+            <button class="icon-button" id="previousCalendarMonth" type="button" aria-label="Mês anterior"><i class="fa-solid fa-chevron-left"></i></button>
             <strong id="calendarMonthLabel"></strong>
-            <button class="icon-button" id="nextCalendarMonth" type="button" aria-label="Proximo mes"><i class="fa-solid fa-chevron-right"></i></button>
+            <button class="icon-button" id="nextCalendarMonth" type="button" aria-label="Próximo mês"><i class="fa-solid fa-chevron-right"></i></button>
           </div>
           <p class="calendar-connection" id="calendarConnection"></p>
           <div id="generalCalendar" class="academic-calendar"></div>
-          <div class="list-header"><span>Compromissos do mes</span><span id="calendarEventCount"></span></div>
+          <div class="list-header"><span>Compromissos do mês</span><span id="calendarEventCount"></span></div>
           <div id="generalCalendarEvents" class="calendar-event-list"></div>
         </div>
 
@@ -415,8 +419,8 @@
           <section class="section-head">
             <div>
               <span>Gmail</span>
-              <h2>Caixa de email</h2>
-              <p>Conecte sua conta Google para ler e enviar emails pelo LASTTRO.</p>
+              <h2>Caixa de e-mail</h2>
+              <p>Conecte sua conta Google para ler e enviar e-mails pelo LASTTRO.</p>
             </div>
             <button class="primary-button" id="connectGmailButton" type="button"><i class="fa-brands fa-google"></i><span>Conectar Gmail</span></button>
           </section>
@@ -424,10 +428,10 @@
             <article class="email-card primary">
               <span>Status</span>
               <strong id="gmailAccount">sem login</strong>
-              <small id="gmailStatusText">Gmail ainda nao conectado.</small>
+              <small id="gmailStatusText">Gmail ainda não conectado.</small>
             </article>
             <article class="email-compose-card">
-              <div class="panel-title">Enviar email</div>
+              <div class="panel-title">Enviar e-mail</div>
               <label>Para<input id="gmailTo" type="email" placeholder="destino@gmail.com"></label>
               <label>Assunto<input id="gmailSubject" type="text" placeholder="Assunto"></label>
               <label>Mensagem<textarea id="gmailBody" rows="5" placeholder="Escreva sua mensagem"></textarea></label>
@@ -446,8 +450,8 @@
         <div class="view" id="view-health">
           <section class="section-head">
             <div>
-              <h2>Saude</h2>
-              <p>Alimentacao, medicamentos, hidratacao, treino e dieta.</p>
+              <h2>Saúde</h2>
+              <p>Alimentação, medicamentos, hidratação, treino e dieta.</p>
             </div>
             <button class="primary-button" data-modal="health"><i class="fa-solid fa-plus"></i><span>Registro</span></button>
           </section>
@@ -476,7 +480,7 @@
     </main>
   </div>
 
-  <button class="mobile-transaction-action" id="mobileTransactionAction" type="button" aria-label="Adicionar movimentacao" title="Adicionar movimentacao"><i class="fa-solid fa-plus"></i></button>
+  <button class="mobile-transaction-action" id="mobileTransactionAction" type="button" aria-label="Adicionar movimentação" title="Adicionar movimentação"><i class="fa-solid fa-plus"></i></button>
   <div class="overlay" id="overlay"></div>
   <div class="notification-popout" id="notificationPopout"></div>
   <div class="toast-stack" id="toastStack"></div>
@@ -498,7 +502,7 @@
   <dialog id="settingsDialog">
     <div class="dialog-card settings-card">
       <div class="dialog-head">
-        <h3>Configuracoes</h3>
+        <h3>Configurações</h3>
         <button class="icon-button" id="closeSettingsButton" type="button" aria-label="Fechar"><i class="fa-solid fa-xmark"></i></button>
       </div>
       <div class="profile-settings">
@@ -515,11 +519,11 @@
       <div class="settings-list">
         <div class="settings-row version-row">
           <i class="fa-solid fa-code-commit"></i>
-          <span><strong>Versao do site</strong><small id="settingsVersion">v1.0.0</small></span>
+          <span><strong>Versão do site</strong><small id="settingsVersion">v1.0.0</small></span>
         </div>
         <a href="/" class="settings-row">
           <i class="fa-solid fa-house"></i>
-          <span><strong>Pagina inicial</strong><small>Ver apresentacao do projeto</small></span>
+          <span><strong>Página inicial</strong><small>Ver apresentação do projeto</small></span>
         </a>
         <button class="settings-row" id="exportBackupButton" type="button">
           <i class="fa-solid fa-download"></i>
@@ -532,7 +536,7 @@
         <input id="backupFileInput" class="hidden" type="file" accept="application/json,.json">
         <button class="settings-row danger" id="settingsLogoutButton" type="button">
           <i class="fa-solid fa-arrow-right-from-bracket"></i>
-          <span><strong>Sair</strong><small>Encerrar sessao atual</small></span>
+          <span><strong>Sair</strong><small>Encerrar sessão atual</small></span>
         </button>
       </div>
     </div>

@@ -598,6 +598,18 @@ button { border: 0; cursor: pointer; }
   line-height: 1;
 }
 
+.overview-patrimony {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.overview-patrimony span { color: var(--muted); font-size: 12px; }
+.overview-patrimony strong { font-family: Rajdhani, sans-serif; font-size: 24px; }
+
 .green { color: var(--green) !important; }
 .red { color: var(--red) !important; }
 .yellow { color: var(--yellow) !important; }

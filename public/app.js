@@ -31,14 +31,14 @@ const state = {
 };
 
 const pages = {
-  overview: { title: 'Visao geral', subtitle: 'maio de 2026' },
-  finance: { title: 'Financeiro', subtitle: 'entradas, saidas e investimentos' },
+  overview: { title: 'Visão geral', subtitle: '' },
+  finance: { title: 'Financeiro', subtitle: 'entradas, saídas e investimentos' },
   goals: { title: 'Metas', subtitle: 'objetivos e progresso' },
-  work: { title: 'Faculdade', subtitle: 'provas, trabalhos e anotacoes' },
-  health: { title: 'Saude', subtitle: 'alimentacao, treino e evolucao' },
+  work: { title: 'Faculdade', subtitle: 'provas, trabalhos e anotações' },
+  health: { title: 'Saúde', subtitle: 'alimentação, treino e evolução' },
   home: { title: 'Casa', subtitle: 'despensa, contas e compras' },
-  email: { title: 'Email', subtitle: 'atalhos e mensagens pelo Gmail' },
-  calendar: { title: 'Calendario', subtitle: 'agenda pessoal e faculdade' }
+  email: { title: 'E-mail', subtitle: 'atalhos e mensagens pelo Gmail' },
+  calendar: { title: 'Calendário', subtitle: 'agenda pessoal e faculdade' }
 };
 
 const categoryColors = ['#ff7a45', '#d946ef', '#8b6fff', '#f0b43c', '#4a9eff', '#a855f7'];
@@ -498,13 +498,22 @@ function togglePrivateValues() {
 
 function renderSummary() {
   const { resumo } = state.data;
+  const resultadoMes = moneyValue(resumo.resultadoMes ?? (resumo.entradas - resumo.gastos));
+  if (state.page === 'overview') qs('#pageSubtitle').textContent = currentMonthTitle();
   qsa('[data-summary]').forEach(el => {
     const key = el.dataset.summary;
-    const value = resumo[key];
-    el.textContent = typeof value === 'number' && ['entradas', 'gastos', 'saldo', 'patrimonio', 'investimentos', 'cartoesTotal', 'bancoSaldo', 'bancoAberto', 'carteiraInvestimentos', 'contasSaldo', 'disponivelTotal'].includes(key)
-      ? formatMoney(value)
+    const value = key === 'resultadoMes' ? resultadoMes : resumo[key];
+    el.textContent = typeof value === 'number' && ['entradas', 'gastos', 'saldo', 'resultadoMes', 'patrimonio', 'investimentos', 'cartoesTotal', 'bancoSaldo', 'bancoAberto', 'carteiraInvestimentos', 'contasSaldo', 'disponivelTotal'].includes(key)
+      ? `${key === 'resultadoMes' && value > 0 ? '+' : ''}${formatMoney(value)}`
       : value;
   });
+
+  const result = qs('[data-summary="resultadoMes"]');
+  result.classList.toggle('green', resultadoMes > 0);
+  result.classList.toggle('red', resultadoMes < 0);
+  const showPatrimony = moneyValue(resumo.patrimonio - resumo.saldo) !== 0;
+  qs('#overviewPatrimony').classList.toggle('hidden', !showPatrimony);
+  qs('#financePatrimony').classList.toggle('hidden', !showPatrimony);
 
   const total = Math.max(resumo.saldo, resumo.gastos, resumo.patrimonio, 1);
   qs('#balanceTrack').style.width = `${Math.min(100, Math.max(6, (resumo.saldo / total) * 100))}%`;
@@ -517,7 +526,7 @@ function renderOverview() {
   renderOverviewInvestmentChart(investimentosCarteira);
 
   qs('#goalPreview').innerHTML = metas.slice(0, 3).map(goalMiniTemplate).join('') || emptyTemplate('Nenhuma meta cadastrada.');
-  qs('#latestTransactions').innerHTML = monthTransactions(monthKey()).slice(0, 4).map(transactionMiniTemplate).join('') || emptyTemplate('Nenhuma movimentacao neste mes.');
+  qs('#latestTransactions').innerHTML = monthTransactions(monthKey()).slice(0, 4).map(transactionMiniTemplate).join('') || emptyTemplate('Nenhuma movimentação neste mês.');
   qs('#workPreview').innerHTML = trabalhos
     .filter(work => work.status !== 'concluido')
     .slice(0, 3)
@@ -680,7 +689,7 @@ function renderAgendaHub() {
       </span>
       <time>${escapeHtml(relativeDate(item.date))}<small>${escapeHtml(formatDatePt(item.date))}</small></time>
     </button>
-  `).join('') || emptyTemplate('Nenhum compromisso proximo.');
+  `).join('') || emptyTemplate('Nenhum compromisso próximo.');
 }
 
 function buildSmartSuggestions() {
@@ -1191,6 +1200,10 @@ function sortTransactions(a, b) {
 
 function monthKey(date = new Date()) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function currentMonthTitle() {
+  return new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric', timeZone: 'America/Sao_Paulo' }).format(new Date());
 }
 
 function shiftMonth(month, amount) {
@@ -1946,7 +1959,7 @@ function renderGeneralCalendar() {
     return validLink ? `<a class="calendar-event" href="${escapeHtml(item.link)}" target="_blank" rel="noopener noreferrer">${label}<i class="fa-solid fa-arrow-up-right-from-square"></i></a>` : `<div class="calendar-event">${label}</div>`;
   }).join('') || emptyTemplate('Nenhum compromisso neste periodo.');
   const status = state.calendarStatus;
-  qs('#calendarConnection').textContent = status.error || (status.connected ? `Google Agenda conectado: ${status.email}` : 'Conecte o Google Agenda para ver seus eventos aqui. Eventos salvos na conta Google tambem podem aparecer no Calendario Samsung.');
+  qs('#calendarConnection').textContent = status.error || (status.connected ? `Google Agenda conectado: ${status.email}` : 'Conecte o Google Agenda para ver seus eventos aqui. Eventos salvos na conta Google também podem aparecer no Calendário Samsung.');
   qs('#connectCalendarButton span').textContent = status.connected ? 'Trocar conta Google' : 'Conectar Google Agenda';
 }
 
@@ -2033,7 +2046,7 @@ function workMiniTemplate(work) {
   return `
     <div class="mini-item">
       <div class="mini-top"><strong>${escapeHtml(item.nome)}</strong><span>${escapeHtml(item.tipo)}</span></div>
-      <div class="mini-sub">${escapeHtml(item.disciplina || 'Sem materia')} · ${escapeHtml(item.inicio)} · ${escapeHtml(item.status)}</div>
+      <div class="mini-sub">${escapeHtml(item.disciplina || 'Sem matéria')} · ${escapeHtml(item.inicio)} · ${escapeHtml({ ativo: 'Pendente', andamento: 'Em andamento', concluido: 'Concluído' }[item.status] || item.status)}</div>
     </div>
   `;
 }
@@ -2490,7 +2503,7 @@ function setPage(page, options = {}) {
   qs('#healthSubnav')?.classList.toggle('show', page === 'health');
   qs('#homeSubnav')?.classList.toggle('show', page === 'home');
   qs('#pageTitle').textContent = pages[page].title;
-  qs('#pageSubtitle').textContent = pages[page].subtitle;
+  qs('#pageSubtitle').textContent = page === 'overview' ? currentMonthTitle() : pages[page].subtitle;
   if (closeSidebar) closeMobileSidebar();
 }
 

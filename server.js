@@ -668,9 +668,10 @@ function buildResumo(db) {
   const monthParts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit' }).formatToParts(new Date());
   const currentMonth = `${monthParts.find(part => part.type === 'year').value}-${monthParts.find(part => part.type === 'month').value}`;
   const monthTransactions = db.transacoes.filter(t => String(t.data || '').startsWith(currentMonth));
-  const entradas = monthTransactions.filter(t => t.tipo === 'entrada').reduce((s, t) => s + t.val, 0);
+  const entradas = moneyValue(monthTransactions.filter(t => t.tipo === 'entrada').reduce((s, t) => s + t.val, 0));
   const investimentos = db.transacoes.filter(t => t.tipo === 'investimento').reduce((s, t) => s + t.val, 0);
-  const gastos = Math.abs(monthTransactions.filter(t => t.tipo === 'saida').reduce((s, t) => s + t.val, 0));
+  const gastos = moneyValue(Math.abs(monthTransactions.filter(t => t.tipo === 'saida').reduce((s, t) => s + t.val, 0)));
+  const resultadoMes = moneyValue(entradas - gastos);
   const carteiraInvestimentos = db.investimentosCarteira.reduce((s, i) => s + Number(i.valor || 0), 0);
   const bancoSaldo = Number(db.banco?.saldo || 0);
   const bancoAberto = (db.banco?.retiradas || [])
@@ -683,14 +684,14 @@ function buildResumo(db) {
   const contasSaldo = db.contasCartoes
     .filter(c => c.tipo === 'conta')
     .reduce((s, c) => s + Number(c.saldo || 0), 0);
-  const saldo = contasSaldo + bancoSaldo;
+  const saldo = moneyValue(contasSaldo + bancoSaldo);
   const trabalhosRenda = db.trabalhos
     .filter(j => j.status !== 'concluido')
     .reduce((s, j) => s + Number(j.salario || 0), 0);
   const trabalhosHoras = db.trabalhos
     .filter(j => j.status !== 'concluido')
     .reduce((s, j) => s + Number(j.horas || 0), 0);
-  const patrimonio = bancoSaldo + contasSaldo + carteiraInvestimentos;
+  const patrimonio = moneyValue(saldo + carteiraInvestimentos);
   const disponivelTotal = contasSaldo + bancoSaldo;
   const porCategoria = monthTransactions
     .filter(t => t.tipo === 'saida')
@@ -703,6 +704,7 @@ function buildResumo(db) {
     entradas,
     investimentos,
     gastos,
+    resultadoMes,
     saldo,
     patrimonio,
     metasAtivas: db.metas.length,
