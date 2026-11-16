@@ -67,13 +67,18 @@
     </aside>
 
     <main class="main">
-      <header class="topbar">
+      <header class="topbar is-overview">
         <button class="icon-button menu-button" id="menuButton" aria-label="Abrir menu">
           <i class="fa-solid fa-bars"></i>
         </button>
-        <div>
+        <div class="topbar-heading">
           <h1 id="pageTitle">Visão geral</h1>
           <p id="pageSubtitle">Mês atual</p>
+        </div>
+        <div class="overview-month-switcher" aria-label="Mês da visão geral">
+          <button type="button" id="overviewPreviousMonth" aria-label="Mês anterior" title="Mês anterior"><i class="fa-solid fa-chevron-left"></i></button>
+          <strong id="overviewMonthLabel" aria-live="polite">Mês atual</strong>
+          <button type="button" id="overviewNextMonth" aria-label="Próximo mês" title="Próximo mês"><i class="fa-solid fa-chevron-right"></i></button>
         </div>
         <button class="icon-button privacy-toggle" id="privacyToggle" type="button" aria-label="Ocultar valores" aria-pressed="false" title="Ocultar valores"><i class="fa-regular fa-eye"></i></button>
         <button class="icon-button notification-button" id="notificationButton" type="button" aria-label="Notificações">
@@ -84,6 +89,46 @@
 
       <section class="content">
         <div class="view active" id="view-overview">
+          <section class="mobile-overview" aria-label="Visão geral">
+            <div class="mobile-overview-skeleton" id="mobileOverviewSkeleton" aria-hidden="true">
+              <div class="skeleton-block skeleton-balance"></div>
+              <div class="skeleton-pair"><div class="skeleton-block"></div><div class="skeleton-block"></div></div>
+              <div class="skeleton-block skeleton-progress"></div>
+              <div class="skeleton-block skeleton-list"></div>
+              <div class="skeleton-block skeleton-list"></div>
+            </div>
+            <div class="mobile-overview-content hidden" id="mobileOverviewContent">
+              <section class="mobile-balance-card">
+                <span id="mobileBalanceLabel">Saldo disponível</span>
+                <strong id="mobileBalanceValue">R$ 0,00</strong>
+                <div class="mobile-result-chip" id="mobileResultChip">
+                  <span>Resultado do mês</span>
+                  <b id="mobileResultValue">R$ 0,00</b>
+                </div>
+                <div class="mobile-patrimony hidden" id="mobilePatrimony"><span>Patrimônio</span><strong id="mobilePatrimonyValue">R$ 0,00</strong></div>
+              </section>
+              <div class="mobile-cash-pair">
+                <section class="mobile-cash-card income"><span><i class="fa-solid fa-arrow-up"></i> Entradas</span><strong id="mobileIncomeValue">R$ 0,00</strong></section>
+                <section class="mobile-cash-card expense"><span><i class="fa-solid fa-arrow-down"></i> Gastos</span><strong id="mobileExpenseValue">R$ 0,00</strong></section>
+              </div>
+              <section class="mobile-spending-card hidden" id="mobileSpendingCard">
+                <div><span>Gasto do mês</span><strong id="mobileSpendingPercent">0% das entradas</strong></div>
+                <div class="mobile-spending-track" role="progressbar" aria-label="Gasto do mês em relação às entradas" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="mobileSpendingFill"></span></div>
+              </section>
+              <section class="mobile-overview-list-card">
+                <div class="mobile-overview-card-head"><h2>Próximos vencimentos</h2><button type="button" id="mobileDuesToggle" class="mobile-text-button hidden">Ver todos</button></div>
+                <div id="mobileDuesList" class="mobile-overview-list"></div>
+              </section>
+              <section class="mobile-overview-list-card">
+                <div class="mobile-overview-card-head"><h2>Últimos lançamentos</h2><button type="button" id="mobileTransactionsAll" class="mobile-text-button">Ver todos</button></div>
+                <div id="mobileTransactionsList" class="mobile-overview-list"></div>
+              </section>
+              <section class="mobile-overview-list-card hidden" id="mobileCalendarCard">
+                <div class="mobile-overview-card-head"><h2>Calendário</h2><button type="button" id="mobileCalendarAll" class="mobile-text-button">Ver todos</button></div>
+                <div id="mobileCalendarList" class="mobile-overview-list"></div>
+              </section>
+            </div>
+          </section>
           <section class="agenda-panel overview-agenda">
             <div class="panel-title-row">
               <div><div class="section-kicker">Calendário</div><div class="panel-title">Próximos compromissos</div></div>
@@ -115,15 +160,9 @@
               <span><i class="fa-solid fa-building-columns"></i> Patrimônio</span>
               <strong data-summary="patrimonio">R$0</strong>
             </div>
-            <div class="balance-track"><span id="balanceTrack"></span></div>
           </section>
 
           <section class="metric-grid">
-            <button class="metric-card" data-go="finance">
-              <span>Receitas</span>
-              <strong data-summary="entradas">R$0</strong>
-              <small>este mês</small>
-            </button>
             <button class="metric-card" data-go="finance">
               <span>Despesas</span>
               <strong class="red" data-summary="gastos">R$0</strong>

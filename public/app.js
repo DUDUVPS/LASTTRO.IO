@@ -1,6 +1,8 @@
 const state = {
   data: null,
   page: 'overview',
+  overviewMonth: monthKey(),
+  overviewDuesExpanded: false,
   financeTab: 'account',
   workTab: 'tarefas',
   healthTab: 'alimentacao',
@@ -514,14 +516,12 @@ function renderSummary() {
   const showPatrimony = moneyValue(resumo.patrimonio - resumo.saldo) !== 0;
   qs('#overviewPatrimony').classList.toggle('hidden', !showPatrimony);
   qs('#financePatrimony').classList.toggle('hidden', !showPatrimony);
-
-  const total = Math.max(resumo.saldo, resumo.gastos, resumo.patrimonio, 1);
-  qs('#balanceTrack').style.width = `${Math.min(100, Math.max(6, (resumo.saldo / total) * 100))}%`;
 }
 
 function renderOverview() {
   const { transacoes, metas, trabalhos, resumo, investimentosCarteira } = state.data;
   renderAgendaHub();
+  renderMobileOverview();
   renderCategoryChart(resumo.porCategoria);
   renderOverviewInvestmentChart(investimentosCarteira);
 
@@ -532,6 +532,132 @@ function renderOverview() {
     .slice(0, 3)
     .map(workMiniTemplate)
     .join('') || emptyTemplate('Nenhum item da faculdade.');
+}
+
+function mobileDueItems() {
+  const todayKey = localDateKey();
+  const bills = (state.data.casa || [])
+    .filter(item => item.tipo === 'conta' && item.status !== 'feito' && /^\d{4}-\d{2}-\d{2}$/.test(item.vencimento || '') && item.vencimento >= todayKey)
+    .map(item => ({ name: item.nome, value: Number(item.valor || 0), date: item.vencimento, icon: mobileDueIcon(item.nome) }));
+  const today = new Date(`${todayKey}T12:00:00`);
+  const cards = (state.data.contasCartoes || [])
+    .filter(item => item.tipo === 'cartao')
+    .map(card => {
+      const value = moneyValue(Number(card.usado || 0) + cardInstallmentTotals(card).current);
+      const dueDay = Math.trunc(Number(card.vencimento));
+      if (value <= 0 || dueDay < 1 || dueDay > 31) return null;
+      const dateForMonth = monthOffset => {
+        const year = today.getFullYear();
+        const month = today.getMonth() + monthOffset;
+        const lastDay = new Date(year, month + 1, 0).getDate();
+        return new Date(year, month, Math.min(dueDay, lastDay), 12);
+      };
+      const next = dateForMonth(0) < today ? dateForMonth(1) : dateForMonth(0);
+      return { name: card.nome.replace(/\s*credito$/i, '') || 'Cartão', value, date: localDateKey(next), icon: 'fa-credit-card' };
+    })
+    .filter(Boolean);
+  return [...bills, ...cards].sort((a, b) => a.date.localeCompare(b.date));
+}
+
+function mobileDueIcon(name) {
+  const text = String(name || '').toLocaleLowerCase('pt-BR');
+  if (/internet|wi-?fi|fibra/.test(text)) return 'fa-wifi';
+  if (/energia|luz|elétrica/.test(text)) return 'fa-bolt';
+  if (/água|agua/.test(text)) return 'fa-droplet';
+  return 'fa-file-invoice-dollar';
+}
+
+function mobileTransactionIcon(item) {
+  const category = String(item.cat || '').toLocaleLowerCase('pt-BR');
+  if (/aliment|mercado|supermercado/.test(category)) return 'fa-cart-shopping';
+  if (/transporte|combustível|combustivel/.test(category)) return 'fa-car';
+  if (/saúde|saude|farmácia|farmacia/.test(category)) return 'fa-heart-pulse';
+  if (/educação|educacao|faculdade/.test(category)) return 'fa-graduation-cap';
+  if (/casa|boleto/.test(category)) return 'fa-house';
+  if (/lazer/.test(category)) return 'fa-gamepad';
+  if (/salário|salario|freela|renda/.test(category)) return 'fa-money-bill-wave';
+  return item.tipo === 'entrada' ? 'fa-arrow-up' : 'fa-receipt';
+}
+
+function mobileDueDateLabel(date) {
+  const days = daysBetween(date);
+  if (days === null) return formatDatePt(date);
+  if (days < 0) return `venceu há ${Math.abs(days)} ${days === -1 ? 'dia' : 'dias'}`;
+  if (days === 0) return 'vence hoje';
+  return `vence em ${days} ${days === 1 ? 'dia' : 'dias'}`;
+}
+
+function renderMobileOverview() {
+  if (!state.data) return;
+  const month = state.overviewMonth;
+  const transactions = [...monthTransactions(month)].sort((a, b) => String(b.data).localeCompare(String(a.data)));
+  const income = moneyValue(transactions.filter(item => item.tipo === 'entrada').reduce((sum, item) => sum + Number(item.val || 0), 0));
+  const expenses = moneyValue(Math.abs(transactions.filter(item => item.tipo === 'saida').reduce((sum, item) => sum + Number(item.val || 0), 0)));
+  const result = moneyValue(income - expenses);
+  const balance = Number(state.data.resumo.saldo || 0);
+  const patrimony = Number(state.data.resumo.patrimonio || 0);
+  qs('#overviewMonthLabel').textContent = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric' }).format(new Date(`${month}-15T12:00:00`));
+  qs('#mobileBalanceLabel').textContent = month === monthKey() ? 'Saldo disponível' : 'Saldo disponível hoje';
+  qs('#mobileBalanceValue').textContent = formatMoney(balance);
+  qs('#mobileIncomeValue').textContent = formatMoney(income);
+  qs('#mobileExpenseValue').textContent = formatMoney(expenses);
+  qs('#mobileResultValue').textContent = `${result > 0 ? '+' : ''}${formatMoney(result)}`;
+  qs('#mobileResultChip').classList.toggle('positive', result > 0);
+  qs('#mobileResultChip').classList.toggle('negative', result < 0);
+  qs('#mobilePatrimony').classList.toggle('hidden', moneyValue(patrimony - balance) === 0);
+  qs('#mobilePatrimonyValue').textContent = formatMoney(patrimony);
+
+  const spending = qs('#mobileSpendingCard');
+  spending.classList.toggle('hidden', income <= 0);
+  if (income > 0) {
+    const percent = Math.round(expenses / income * 100);
+    qs('#mobileSpendingPercent').textContent = `${percent}% das entradas`;
+    qs('#mobileSpendingFill').style.width = `${Math.min(percent, 100)}%`;
+    const progress = qs('.mobile-spending-track');
+    progress.setAttribute('aria-valuenow', String(Math.min(percent, 100)));
+    progress.setAttribute('aria-valuetext', `${percent}% das entradas`);
+  }
+
+  const dues = mobileDueItems();
+  const dueToggle = qs('#mobileDuesToggle');
+  dueToggle.classList.toggle('hidden', dues.length <= 3);
+  dueToggle.textContent = state.overviewDuesExpanded ? 'Ver menos' : 'Ver todos';
+  qs('#mobileDuesList').innerHTML = (state.overviewDuesExpanded ? dues : dues.slice(0, 3)).map(item => `
+    <div class="mobile-overview-row">
+      <span class="mobile-row-icon due"><i class="fa-solid ${item.icon}"></i></span>
+      <span class="mobile-row-copy"><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(mobileDueDateLabel(item.date))}</small></span>
+      <strong class="mobile-row-value">${formatMoney(item.value)}</strong>
+    </div>
+  `).join('') || '<p class="mobile-overview-empty">Nenhum vencimento próximo.</p>';
+
+  qs('#mobileTransactionsList').innerHTML = transactions.slice(0, 5).map(item => {
+    const incomeItem = item.tipo === 'entrada';
+    const day = daysBetween(item.data);
+    const dateLabel = day === 0 ? 'hoje' : day === -1 ? 'ontem' : formatDatePt(item.data);
+    return `<div class="mobile-overview-row ${incomeItem ? 'income' : 'expense'}">
+      <span class="mobile-row-icon"><i class="fa-solid ${mobileTransactionIcon(item)}"></i></span>
+      <span class="mobile-row-copy"><strong>${escapeHtml(item.nome)}</strong><small>${escapeHtml(dateLabel)} · ${escapeHtml(item.cat || 'Outros')}</small></span>
+      <strong class="mobile-row-value">${incomeItem ? '+' : '-'}${formatMoney(Math.abs(Number(item.val || 0)))}</strong>
+    </div>`;
+  }).join('') || '<p class="mobile-overview-empty">Nenhum lançamento neste mês.</p>';
+
+  const agenda = buildAgendaItems().slice(0, 3);
+  qs('#mobileCalendarCard').classList.toggle('hidden', agenda.length === 0);
+  qs('#mobileCalendarList').innerHTML = agenda.map(item => `
+    <button class="mobile-overview-row mobile-calendar-row" type="button" data-go="${escapeHtml(item.page)}">
+      <span class="mobile-row-icon calendar"><i class="fa-solid ${item.icon}"></i></span>
+      <span class="mobile-row-copy"><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.detail)}</small></span>
+      <span class="mobile-row-date">${escapeHtml(formatDatePt(item.date))}</span>
+    </button>
+  `).join('');
+  qs('#mobileOverviewSkeleton').classList.add('hidden');
+  qs('#mobileOverviewContent').classList.remove('hidden');
+}
+
+function changeOverviewMonth(amount) {
+  state.overviewMonth = shiftMonth(state.overviewMonth, amount);
+  renderMobileOverview();
+  markPrivateValues();
 }
 
 function renderCategoryChart(items) {
@@ -678,6 +804,7 @@ function renderAgendaHub() {
   const container = qs('#agendaList');
   if (!container) return;
   const items = buildAgendaItems();
+  qs('.overview-agenda')?.classList.toggle('hidden', items.length === 0);
   const count = qs('#agendaCount');
   if (count) count.textContent = `${items.length} ${items.length === 1 ? 'item' : 'itens'}`;
   container.innerHTML = items.map(item => `
@@ -2497,6 +2624,7 @@ function setPage(page, options = {}) {
   if (!['overview', 'finance', 'goals', 'work', 'calendar'].includes(page)) page = 'overview';
   const { closeSidebar = true } = options;
   state.page = page;
+  qs('.topbar')?.classList.toggle('is-overview', page === 'overview');
   qsa('.view').forEach(view => view.classList.toggle('active', view.id === `view-${page}`));
   qsa('.nav-item').forEach(item => item.classList.toggle('active', item.dataset.page === page));
   qs('#workSubnav')?.classList.toggle('show', page === 'work');
@@ -3421,6 +3549,24 @@ async function sendGmail() {
 
 function bindEvents() {
   qs('#googleLoginButton').addEventListener('click', loginWithGoogle);
+  qs('#overviewPreviousMonth')?.addEventListener('click', () => changeOverviewMonth(-1));
+  qs('#overviewNextMonth')?.addEventListener('click', () => changeOverviewMonth(1));
+  qs('#mobileDuesToggle')?.addEventListener('click', () => {
+    state.overviewDuesExpanded = !state.overviewDuesExpanded;
+    renderMobileOverview();
+    markPrivateValues();
+  });
+  qs('#mobileTransactionsAll')?.addEventListener('click', () => {
+    state.transactionMonth = state.overviewMonth;
+    renderFinance();
+    setPage('finance');
+    setFinanceTab('movements');
+  });
+  qs('#mobileCalendarAll')?.addEventListener('click', () => setPage('calendar'));
+  qs('#mobileCalendarList')?.addEventListener('click', event => {
+    const item = event.target.closest('[data-go]');
+    if (item) setPage(item.dataset.go);
+  });
   qs('#accountButton')?.addEventListener('click', openSettings);
   qs('#closeSettingsButton')?.addEventListener('click', closeSettings);
   qs('#settingsLogoutButton')?.addEventListener('click', logoutFromSettings);
