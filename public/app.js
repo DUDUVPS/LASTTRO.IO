@@ -17,6 +17,9 @@ const state = {
   sheetBank: 'todos',
   sheetSearch: '',
   sheetSort: 'date-desc',
+  budgetDrafts: {},
+  budgetSaveVersions: {},
+  budgetSavePromise: Promise.resolve(),
   calendarMonth: monthKey(),
   calendarStatus: { connected: false },
   calendarEvents: [],
@@ -49,6 +52,12 @@ const pages = {
 };
 
 const categoryColors = ['#ff7a45', '#d946ef', '#8b6fff', '#f0b43c', '#4a9eff', '#a855f7'];
+const budgetGroups = [
+  { key: 'fixas', label: 'Despesas fixas', rows: '#budgetFixedRows', total: '#budgetFixedTotal', color: '#f383aa' },
+  { key: 'variaveis', label: 'Despesas variáveis', rows: '#budgetVariableRows', total: '#budgetVariableTotal', color: '#aa77ec' },
+  { key: 'economias', label: 'Economias', rows: '#budgetSavingsRows', total: '#budgetSavingsTotal', color: '#42c6b0' },
+  { key: 'dividas', label: 'Dívidas', rows: '#budgetDebtRows', total: '#budgetDebtTotal', color: '#f1b15c' }
+];
 const transactionCategories = {
   entrada: ['Salario', 'Freela', 'Renda extra', 'Reembolso', 'Presente', 'Outros'],
   saida: ['Alimentacao', 'Transporte', 'Saude', 'Educacao', 'Lazer', 'Casa', 'Pessoal', 'Outros']
@@ -846,11 +855,141 @@ function renderFinanceSheet() {
       <div class="sheet-category-track"><span style="width:${expenses ? Math.min(100, value / expenses * 100) : 0}%"></span></div>
     </div>
   `).join('') || '<p class="sheet-empty-message">Nenhum gasto neste período e filtros.</p>';
+  renderBudgetSheet();
+}
+
+function budgetCategoryKey(name) {
+  return String(name || '').trim().toLocaleLowerCase('pt-BR');
+}
+
+function currentBudget(month = state.transactionMonth) {
+  return state.budgetDrafts[month] || state.data.orcamentos?.[month] || { receitaPrevista: 0, categorias: [] };
+}
+
+function budgetRows(month = state.transactionMonth) {
+  const actual = new Map();
+  monthTransactions(month).filter(item => item.tipo === 'saida').forEach(item => {
+    const name = String(item.cat || 'Outros').trim() || 'Outros';
+    const key = budgetCategoryKey(name);
+    const entry = actual.get(key) || { nome: name, realizado: 0 };
+    entry.realizado = moneyValue(entry.realizado + Math.abs(Number(item.val || 0)));
+    actual.set(key, entry);
+  });
+  const rows = currentBudget(month).categorias.map(category => {
+    const entry = actual.get(budgetCategoryKey(category.nome));
+    actual.delete(budgetCategoryKey(category.nome));
+    return { ...category, realizado: entry?.realizado || 0, configurado: true };
+  });
+  actual.forEach(entry => rows.push({ ...entry, grupo: 'variaveis', previsto: 0, configurado: false }));
+  return rows;
+}
+
+function renderBudgetSheet() {
+  const plan = currentBudget();
+  const rows = budgetRows();
+  const transactions = monthTransactions(state.transactionMonth);
+  const income = moneyValue(transactions.filter(item => item.tipo === 'entrada').reduce((sum, item) => sum + Math.abs(Number(item.val || 0)), 0));
+  const planned = moneyValue(rows.reduce((sum, item) => sum + Number(item.previsto || 0), 0));
+  const spent = moneyValue(rows.reduce((sum, item) => sum + item.realizado, 0));
+  const available = moneyValue(Number(plan.receitaPrevista || 0) - planned);
+  const incomeInput = qs('#budgetIncome');
+  if (document.activeElement !== incomeInput) incomeInput.value = moneyValue(plan.receitaPrevista).toFixed(2).replace('.', ',');
+  qs('#budgetIncomeActual').textContent = formatMoney(income);
+  qs('#budgetPlannedTotal').textContent = formatMoney(planned);
+  qs('#budgetActualTotal').textContent = formatMoney(spent);
+  qs('#budgetAvailable').textContent = formatMoney(available);
+  qs('#budgetAvailable').classList.toggle('budget-negative', available < 0);
+
+  const totals = [];
+  budgetGroups.forEach(group => {
+    const items = rows.filter(item => item.grupo === group.key).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+    const expected = moneyValue(items.reduce((sum, item) => sum + Number(item.previsto || 0), 0));
+    const realized = moneyValue(items.reduce((sum, item) => sum + item.realizado, 0));
+    totals.push({ ...group, expected, realized });
+    qs(group.rows).innerHTML = items.map(item => {
+      const name = escapeHtml(item.nome);
+      const difference = moneyValue(Number(item.previsto || 0) - item.realizado);
+      return `<div class="budget-row">
+        <div class="budget-category-cell"><strong title="${name}">${name}</strong><select data-budget-group="${name}" aria-label="Grupo de ${name}">${budgetGroups.map(option => `<option value="${option.key}"${option.key === item.grupo ? ' selected' : ''}>${option.label}</option>`).join('')}</select></div>
+        <label class="budget-amount-cell"><small>Orçamento</small><input data-budget-amount="${name}" type="text" inputmode="decimal" aria-label="Orçamento de ${name}" value="${moneyValue(item.previsto).toFixed(2).replace('.', ',')}"></label>
+        <span class="budget-realized">${formatMoney(item.realizado)}</span>
+        <span class="budget-difference ${difference < 0 ? 'budget-negative' : ''}">${formatMoney(difference)}</span>
+        ${item.configurado ? `<button type="button" data-budget-remove="${name}" aria-label="Remover categoria ${name}" title="Remover do planejamento"><i class="fa-solid fa-trash"></i></button>` : '<span></span>'}
+      </div>`;
+    }).join('') || '<p class="budget-empty">Nenhuma categoria ainda.</p>';
+    qs(group.total).innerHTML = `<span>Total</span><strong>${formatMoney(expected)}</strong><strong>${formatMoney(realized)}</strong><strong class="${expected - realized < 0 ? 'budget-negative' : ''}">${formatMoney(moneyValue(expected - realized))}</strong><span></span>`;
+  });
+
+  const scale = Math.max(1, ...totals.flatMap(item => [item.expected, item.realized]));
+  qs('#budgetCompare').innerHTML = totals.map(item => `<div class="budget-compare-row"><span>${item.label}</span><div class="budget-bars"><div style="width:${item.expected / scale * 100}%" title="Previsto: ${formatMoney(item.expected)}"></div><div style="width:${item.realized / scale * 100}%;background:${item.color}" title="Realizado: ${formatMoney(item.realized)}"></div></div><strong>${formatMoney(item.realized)} / ${formatMoney(item.expected)}</strong></div>`).join('');
+  let offset = 0;
+  const slices = totals.filter(item => item.realized > 0).map(item => {
+    const start = offset;
+    offset += item.realized / spent * 100;
+    return `${item.color} ${start}% ${offset}%`;
+  });
+  qs('#budgetDonut').style.background = spent ? `conic-gradient(${slices.join(', ')})` : 'var(--line-strong)';
+  qs('#budgetDonutCenter').textContent = formatMoney(spent);
+  qs('#budgetLegend').innerHTML = totals.map(item => `<div><i style="background:${item.color}"></i><span>${item.label}</span><strong>${formatMoney(item.realized)}</strong></div>`).join('');
+}
+
+function saveBudgetChange(mutator) {
+  const month = state.transactionMonth;
+  const source = currentBudget(month);
+  const plan = { receitaPrevista: source.receitaPrevista, categorias: source.categorias.map(item => ({ ...item })) };
+  mutator(plan);
+  state.budgetDrafts[month] = plan;
+  renderBudgetSheet();
+  markPrivateValues();
+  queueBudgetSave(month, plan);
+}
+
+function queueBudgetSave(month, plan) {
+  const version = (state.budgetSaveVersions[month] || 0) + 1;
+  state.budgetSaveVersions[month] = version;
+  if (month === state.transactionMonth) qs('#budgetSaveStatus').textContent = 'Salvando orçamento...';
+  state.budgetSavePromise = state.budgetSavePromise.catch(() => {}).then(async () => {
+    try {
+      const saved = await api(`/api/orcamentos/${month}`, { method: 'PUT', body: JSON.stringify(plan) });
+      if (!state.data.orcamentos) state.data.orcamentos = {};
+      state.data.orcamentos[month] = saved;
+      if (state.budgetSaveVersions[month] === version) {
+        delete state.budgetDrafts[month];
+        if (month === state.transactionMonth) qs('#budgetSaveStatus').textContent = 'Orçamento salvo';
+      }
+    } catch (error) {
+      if (state.budgetSaveVersions[month] === version) {
+        if (month === state.transactionMonth) qs('#budgetSaveStatus').textContent = 'Falha ao salvar. Edite novamente para tentar.';
+        showToast('Orçamento não salvo', 'Verifique a conexão e tente novamente.');
+      }
+    }
+  });
+}
+
+function exportBudgetSheet() {
+  const month = state.transactionMonth;
+  const plan = currentBudget(month);
+  const rows = budgetRows(month);
+  const income = moneyValue(monthTransactions(month).filter(item => item.tipo === 'entrada').reduce((sum, item) => sum + Math.abs(Number(item.val || 0)), 0));
+  const number = value => moneyValue(value).toFixed(2).replace('.', ',');
+  const columns = [['Orçamento mensal', month], ['Receita prevista', number(plan.receitaPrevista)], ['Receita recebida', number(income)], [], ['Grupo', 'Categoria', 'Orçamento (R$)', 'Realizado (R$)', 'Diferença (R$)']];
+  budgetGroups.forEach(group => {
+    rows.filter(item => item.grupo === group.key).forEach(item => columns.push([group.label, item.nome, number(item.previsto), number(item.realizado), number(Number(item.previsto || 0) - item.realizado)]));
+  });
+  const blob = new Blob(['\uFEFF', columns.map(row => row.map(sheetCsvCell).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `lasttro-orcamento-${month}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
 }
 
 function sheetCsvCell(value) {
   const raw = String(value ?? '');
-  const safe = /^\s*[=+\-@]/.test(raw) ? `'${raw}` : raw;
+  const safe = /^\s*[=+\-@]/.test(raw) && !/^-\d+(?:,\d+)?$/.test(raw) ? `'${raw}` : raw;
   return `"${safe.replace(/"/g, '""')}"`;
 }
 
@@ -3781,8 +3920,61 @@ function bindEvents() {
   qs('#sheetMonth').addEventListener('change', event => {
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(event.target.value)) return;
     state.transactionMonth = event.target.value;
+    qs('#budgetSaveStatus').textContent = state.budgetDrafts[state.transactionMonth] ? 'Alterações ainda não salvas' : '';
     renderFinance();
   });
+  qs('#budgetIncome').addEventListener('change', event => {
+    const amount = Math.max(0, moneyValue(event.target.value));
+    saveBudgetChange(plan => { plan.receitaPrevista = amount; });
+  });
+  qs('#budgetGroups').addEventListener('change', event => {
+    const amountInput = event.target.closest('[data-budget-amount]');
+    const groupSelect = event.target.closest('[data-budget-group]');
+    const name = amountInput?.dataset.budgetAmount || groupSelect?.dataset.budgetGroup;
+    if (!name) return;
+    const original = budgetRows().find(item => budgetCategoryKey(item.nome) === budgetCategoryKey(name));
+    if (!original) return;
+    const amount = amountInput ? Math.max(0, moneyValue(amountInput.value)) : original.previsto;
+    const group = groupSelect ? groupSelect.value : original.grupo;
+    saveBudgetChange(plan => {
+      const category = plan.categorias.find(item => budgetCategoryKey(item.nome) === budgetCategoryKey(name));
+      if (category) {
+        category.previsto = amount;
+        category.grupo = group;
+      } else {
+        plan.categorias.push({ nome: original.nome, grupo: group, previsto: amount });
+      }
+    });
+  });
+  qs('#budgetGroups').addEventListener('click', event => {
+    const add = event.target.closest('[data-budget-add]');
+    if (add) {
+      qs('#budgetCategoryForm').reset();
+      qs('#budgetCategoryGroup').value = add.dataset.budgetAdd;
+      qs('#budgetCategoryDialog').showModal();
+      qs('#budgetCategoryName').focus();
+      return;
+    }
+    const remove = event.target.closest('[data-budget-remove]');
+    if (remove) saveBudgetChange(plan => {
+      plan.categorias = plan.categorias.filter(item => budgetCategoryKey(item.nome) !== budgetCategoryKey(remove.dataset.budgetRemove));
+    });
+  });
+  qs('#budgetCategoryForm').addEventListener('submit', event => {
+    event.preventDefault();
+    const name = qs('#budgetCategoryName').value.trim();
+    if (!name) return;
+    if (budgetRows().some(item => budgetCategoryKey(item.nome) === budgetCategoryKey(name))) {
+      showToast('Categoria já existe', 'Edite a categoria na planilha.');
+      return;
+    }
+    const group = qs('#budgetCategoryGroup').value;
+    const amount = Math.max(0, moneyValue(qs('#budgetCategoryAmount').value));
+    saveBudgetChange(plan => { plan.categorias.push({ nome: name, grupo: group, previsto: amount }); });
+    qs('#budgetCategoryDialog').close();
+  });
+  ['#budgetCategoryClose', '#budgetCategoryCancel'].forEach(selector => qs(selector).addEventListener('click', () => qs('#budgetCategoryDialog').close()));
+  qs('#budgetExportButton').addEventListener('click', exportBudgetSheet);
   [
     ['#sheetType', 'sheetType', 'change'],
     ['#sheetCategory', 'sheetCategory', 'change'],

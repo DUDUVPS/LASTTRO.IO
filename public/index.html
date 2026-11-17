@@ -351,40 +351,81 @@
           </div>
 
           <div class="finance-panel" id="finance-tab-sheet">
-            <div class="sheet-heading">
+            <div class="budget-header">
               <div>
-                <h3>Planilha financeira</h3>
-                <span id="sheetPeriodLabel">Mês atual</span>
+                <span class="section-kicker">Planilha financeira</span>
+                <h3>Orçamento mensal</h3>
               </div>
-              <div class="sheet-heading-actions">
+              <div class="budget-header-actions">
+                <label>Mês<input id="sheetMonth" type="month"></label>
                 <button class="primary-button" type="button" data-modal="transaction" aria-label="Novo lançamento" title="Novo lançamento"><i class="fa-solid fa-plus"></i><span>Novo lançamento</span></button>
-                <button class="pill-button" id="sheetExportButton" type="button"><i class="fa-solid fa-download"></i><span>Exportar CSV</span></button>
+                <button class="pill-button" id="budgetExportButton" type="button"><i class="fa-solid fa-download"></i><span>Exportar orçamento</span></button>
               </div>
             </div>
-            <div class="sheet-filters" aria-label="Filtros da planilha">
-              <label>Mês<input id="sheetMonth" type="month"></label>
-              <label>Tipo<select id="sheetType"><option value="todos">Todos</option><option value="saida">Gastos</option><option value="entrada">Entradas</option></select></label>
-              <label>Categoria<select id="sheetCategory"><option value="todas">Todas</option></select></label>
-              <label>Banco<select id="sheetBank"><option value="todos">Todos</option></select></label>
-              <label class="sheet-search">Buscar<input id="sheetSearch" type="search" placeholder="Descrição ou categoria"></label>
-              <label>Ordenar<select id="sheetSort"><option value="date-desc">Mais recentes</option><option value="date-asc">Mais antigos</option><option value="value-desc">Maior valor</option><option value="category">Categoria</option></select></label>
+            <div id="budgetSaveStatus" class="budget-save-status" role="status" aria-live="polite"></div>
+            <div class="budget-totals">
+              <label class="budget-income-field">Receita prevista<input id="budgetIncome" type="text" inputmode="decimal" aria-label="Receita prevista para o mês"></label>
+              <div><span>Receita recebida</span><strong id="budgetIncomeActual">R$ 0,00</strong></div>
+              <div><span>Total planejado</span><strong id="budgetPlannedTotal">R$ 0,00</strong></div>
+              <div><span>Total realizado</span><strong id="budgetActualTotal">R$ 0,00</strong></div>
+              <div><span>Disponível para planejar</span><strong id="budgetAvailable">R$ 0,00</strong></div>
             </div>
-            <div class="sheet-summary" aria-label="Resumo dos lançamentos filtrados">
-              <div><span>Entradas</span><strong class="sheet-income" id="sheetIncome">R$ 0,00</strong></div>
-              <div><span>Gastos</span><strong class="sheet-expense" id="sheetExpenses">R$ 0,00</strong></div>
-              <div><span>Resultado</span><strong id="sheetResult">R$ 0,00</strong></div>
+            <div class="budget-layout">
+              <div class="budget-groups" id="budgetGroups">
+                <section class="budget-group" data-budget-section="fixas">
+                  <div class="budget-group-head"><h4>Despesas fixas</h4><button type="button" data-budget-add="fixas" aria-label="Adicionar despesa fixa" title="Adicionar categoria"><i class="fa-solid fa-plus"></i></button></div>
+                  <div class="budget-group-columns"><span>Categoria</span><span>Orçamento</span><span>Realizado</span><span>Diferença</span><span></span></div>
+                  <div id="budgetFixedRows"></div>
+                  <div class="budget-group-total" id="budgetFixedTotal"></div>
+                </section>
+                <section class="budget-group" data-budget-section="variaveis">
+                  <div class="budget-group-head"><h4>Despesas variáveis</h4><button type="button" data-budget-add="variaveis" aria-label="Adicionar despesa variável" title="Adicionar categoria"><i class="fa-solid fa-plus"></i></button></div>
+                  <div class="budget-group-columns"><span>Categoria</span><span>Orçamento</span><span>Realizado</span><span>Diferença</span><span></span></div>
+                  <div id="budgetVariableRows"></div>
+                  <div class="budget-group-total" id="budgetVariableTotal"></div>
+                </section>
+                <section class="budget-group" data-budget-section="economias">
+                  <div class="budget-group-head"><h4>Economias</h4><button type="button" data-budget-add="economias" aria-label="Adicionar economia" title="Adicionar categoria"><i class="fa-solid fa-plus"></i></button></div>
+                  <div class="budget-group-columns"><span>Categoria</span><span>Orçamento</span><span>Realizado</span><span>Diferença</span><span></span></div>
+                  <div id="budgetSavingsRows"></div>
+                  <div class="budget-group-total" id="budgetSavingsTotal"></div>
+                </section>
+                <section class="budget-group" data-budget-section="dividas">
+                  <div class="budget-group-head"><h4>Dívidas</h4><button type="button" data-budget-add="dividas" aria-label="Adicionar dívida" title="Adicionar categoria"><i class="fa-solid fa-plus"></i></button></div>
+                  <div class="budget-group-columns"><span>Categoria</span><span>Orçamento</span><span>Realizado</span><span>Diferença</span><span></span></div>
+                  <div id="budgetDebtRows"></div>
+                  <div class="budget-group-total" id="budgetDebtTotal"></div>
+                </section>
+              </div>
+              <aside class="budget-analytics" aria-label="Gráficos do orçamento">
+                <section><h4>Orçamento vs realizado</h4><div id="budgetCompare"></div></section>
+                <section><h4>Destino do dinheiro</h4><div class="budget-donut-wrap"><div id="budgetDonut" class="budget-donut"></div><div id="budgetDonutCenter" class="budget-donut-center">R$ 0,00</div></div><div id="budgetLegend" class="budget-legend"></div></section>
+              </aside>
             </div>
-            <div class="sheet-table-wrap" role="region" aria-label="Lançamentos do mês" tabindex="0">
-              <table class="sheet-table">
-                <thead><tr><th scope="col">Data</th><th scope="col">Descrição</th><th scope="col">Categoria</th><th scope="col">Banco</th><th scope="col">Forma</th><th scope="col" class="amount">Entrada</th><th scope="col" class="amount">Gasto</th></tr></thead>
-                <tbody id="sheetRows"></tbody>
-              </table>
-            </div>
-            <div class="sheet-footer"><span id="sheetCount">0 lançamentos</span><strong id="sheetFooterResult">R$ 0,00</strong></div>
-            <section class="sheet-categories" id="sheetCategoriesSection">
-              <h3>Gastos por categoria</h3>
-              <div id="sheetCategories"></div>
-            </section>
+            <details class="sheet-ledger">
+              <summary>Lançamentos detalhados <span id="sheetCount">0 lançamentos</span></summary>
+              <div class="sheet-heading"><span id="sheetPeriodLabel">Mês atual</span><button class="pill-button" id="sheetExportButton" type="button"><i class="fa-solid fa-download"></i><span>Exportar lançamentos</span></button></div>
+              <div class="sheet-filters" aria-label="Filtros dos lançamentos">
+                <label>Tipo<select id="sheetType"><option value="todos">Todos</option><option value="saida">Gastos</option><option value="entrada">Entradas</option></select></label>
+                <label>Categoria<select id="sheetCategory"><option value="todas">Todas</option></select></label>
+                <label>Banco<select id="sheetBank"><option value="todos">Todos</option></select></label>
+                <label class="sheet-search">Buscar<input id="sheetSearch" type="search" placeholder="Descrição ou categoria"></label>
+                <label>Ordenar<select id="sheetSort"><option value="date-desc">Mais recentes</option><option value="date-asc">Mais antigos</option><option value="value-desc">Maior valor</option><option value="category">Categoria</option></select></label>
+              </div>
+              <div class="sheet-summary" aria-label="Resumo dos lançamentos filtrados">
+                <div><span>Entradas</span><strong class="sheet-income" id="sheetIncome">R$ 0,00</strong></div>
+                <div><span>Gastos</span><strong class="sheet-expense" id="sheetExpenses">R$ 0,00</strong></div>
+                <div><span>Resultado</span><strong id="sheetResult">R$ 0,00</strong></div>
+              </div>
+              <div class="sheet-table-wrap" role="region" aria-label="Lançamentos do mês" tabindex="0">
+                <table class="sheet-table">
+                  <thead><tr><th scope="col">Data</th><th scope="col">Descrição</th><th scope="col">Categoria</th><th scope="col">Banco</th><th scope="col">Forma</th><th scope="col" class="amount">Entrada</th><th scope="col" class="amount">Gasto</th></tr></thead>
+                  <tbody id="sheetRows"></tbody>
+                </table>
+              </div>
+              <div class="sheet-footer"><span>Total do filtro</span><strong id="sheetFooterResult">R$ 0,00</strong></div>
+              <section class="sheet-categories" id="sheetCategoriesSection"><h3>Gastos por categoria</h3><div id="sheetCategories"></div></section>
+            </details>
           </div>
 
           <div class="finance-panel" id="finance-tab-investments">
@@ -573,6 +614,18 @@
         <button class="ghost-button" value="cancel" type="submit" formnovalidate>Cancelar</button>
         <button class="primary-button" value="default" type="submit"><i class="fa-solid fa-check"></i><span>Salvar</span></button>
       </div>
+    </form>
+  </dialog>
+
+  <dialog id="budgetCategoryDialog">
+    <form id="budgetCategoryForm">
+      <div class="dialog-head"><h3>Adicionar categoria</h3><button class="icon-button" type="button" id="budgetCategoryClose" aria-label="Fechar"><i class="fa-solid fa-xmark"></i></button></div>
+      <div class="form-grid">
+        <label>Categoria<input id="budgetCategoryName" name="nome" type="text" maxlength="80" required placeholder="Ex: Energia"></label>
+        <label>Grupo<select id="budgetCategoryGroup" name="grupo"><option value="fixas">Despesas fixas</option><option value="variaveis">Despesas variáveis</option><option value="economias">Economias</option><option value="dividas">Dívidas</option></select></label>
+        <label>Orçamento<input id="budgetCategoryAmount" name="previsto" type="text" inputmode="decimal" value="0,00" required></label>
+      </div>
+      <div class="dialog-actions"><button class="ghost-button" type="button" id="budgetCategoryCancel">Cancelar</button><button class="primary-button" type="submit"><i class="fa-solid fa-check"></i><span>Adicionar</span></button></div>
     </form>
   </dialog>
 

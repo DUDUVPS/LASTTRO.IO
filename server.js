@@ -209,6 +209,7 @@ function blankUserData() {
     trabalhos: [],
     saude: [],
     casa: [],
+    orcamentos: {},
     contasCartoes: [],
     investimentosCarteira: [],
     banco: { saldo: 0, retiradas: [] }
@@ -491,6 +492,7 @@ function withDefaults(db) {
     trabalhos: db.trabalhos || [],
     saude: db.saude || [],
     casa: db.casa || [],
+    orcamentos: db.orcamentos || {},
     contasCartoes: db.contasCartoes || initialData.contasCartoes,
     investimentosCarteira: db.investimentosCarteira || initialData.investimentosCarteira,
     banco: db.banco
@@ -515,6 +517,7 @@ function normalizeUserData(data = {}) {
     trabalhos: data.trabalhos || [],
     saude: (data.saude || []).map(normalizeHealthItem),
     casa: (data.casa || []).map(normalizeHomeItem),
+    orcamentos: normalizeBudgets(data.orcamentos),
     contasCartoes: (data.contasCartoes || []).map(normalizeAccountCard),
     investimentosCarteira: (data.investimentosCarteira || []).map(normalizeInvestment),
     banco: {
@@ -522,6 +525,37 @@ function normalizeUserData(data = {}) {
       retiradas: (data.banco?.retiradas || []).map(normalizeWithdrawal)
     }
   };
+}
+
+function normalizeBudgetMonth(source = {}) {
+  if (!source || typeof source !== 'object' || Array.isArray(source)) source = {};
+  const groups = new Set(['fixas', 'variaveis', 'economias', 'dividas']);
+  const seen = new Set();
+  const categories = [];
+  const entries = Array.isArray(source.categorias) ? source.categorias : [];
+  for (const entry of entries.slice(0, 200)) {
+    const nome = String(entry?.nome || '').trim().slice(0, 80);
+    const key = nome.toLocaleLowerCase('pt-BR');
+    if (!nome || seen.has(key)) continue;
+    seen.add(key);
+    categories.push({
+      nome,
+      grupo: groups.has(entry?.grupo) ? entry.grupo : 'variaveis',
+      previsto: Math.min(1e12, Math.max(0, moneyValue(entry?.previsto)))
+    });
+  }
+  return {
+    receitaPrevista: Math.min(1e12, Math.max(0, moneyValue(source.receitaPrevista))),
+    categorias: categories
+  };
+}
+
+function normalizeBudgets(source) {
+  if (!source || typeof source !== 'object' || Array.isArray(source)) return {};
+  return Object.fromEntries(Object.entries(source)
+    .filter(([month]) => /^\d{4}-(0[1-9]|1[0-2])$/.test(month))
+    .slice(-240)
+    .map(([month, plan]) => [month, normalizeBudgetMonth(plan)]));
 }
 
 function getUserData(db, email) {
@@ -1022,6 +1056,16 @@ async function handleApi(req, res, pathname) {
 
   if (req.method === 'GET' && pathname === '/api/dashboard') {
     return send(res, 200, { ...data, user: publicUser(currentUser || { email: userEmail }), resumo: buildResumo(data), version: APP_VERSION });
+  }
+
+  const budgetMonth = pathname.match(/^\/api\/orcamentos\/(\d{4}-(?:0[1-9]|1[0-2]))$/);
+  if (budgetMonth && req.method === 'PUT') {
+    const body = await readBody(req);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return send(res, 400, { error: 'Orcamento invalido' });
+    const plan = normalizeBudgetMonth(body);
+    data.orcamentos[budgetMonth[1]] = plan;
+    await writeDb(db);
+    return send(res, 200, plan);
   }
 
   if (req.method === 'GET' && ['transacoes', 'metas', 'trabalhos', 'saude', 'casa'].includes(collection)) {
