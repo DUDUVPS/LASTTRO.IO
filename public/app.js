@@ -12,6 +12,11 @@ const state = {
   transactionSearch: '',
   transactionSort: 'recent',
   transactionMonth: monthKey(),
+  sheetType: 'todos',
+  sheetCategory: 'todas',
+  sheetBank: 'todos',
+  sheetSearch: '',
+  sheetSort: 'date-desc',
   calendarMonth: monthKey(),
   calendarStatus: { connected: false },
   calendarEvents: [],
@@ -754,11 +759,124 @@ function renderFinance() {
   renderFinanceReport();
   renderFinanceInsights();
   renderMovementCategories(base);
+  renderFinanceSheet();
   qs('#transactionsCount').textContent = `${filtered.length} ${filtered.length === 1 ? 'transacao' : 'transacoes'}`;
   qs('#transactionsTotal').textContent = formatMoney(total);
   list.innerHTML = filtered.map(transactionCardTemplate).join('') || emptyTemplate('Nenhuma movimentacao neste mes. Selecione outro mes para consultar o historico.');
   renderMonthlyStatements();
   markPrivateValues();
+}
+
+function sheetBankName(item, groups = transactionBankGroups()) {
+  if (item.bancoNome) return item.bancoNome;
+  const group = groups.find(entry => entry.id === item.contaGrupoId || entry.account?.id === item.contaId || entry.card?.id === item.cartaoId);
+  return group?.title || 'Sem banco';
+}
+
+function filteredSheetTransactions() {
+  const search = state.sheetSearch.trim().toLocaleLowerCase('pt-BR');
+  const groups = transactionBankGroups();
+  return monthTransactions(state.transactionMonth)
+    .filter(item => state.sheetType === 'todos' || item.tipo === state.sheetType)
+    .filter(item => state.sheetCategory === 'todas' || item.cat === state.sheetCategory)
+    .filter(item => state.sheetBank === 'todos' || sheetBankName(item, groups) === state.sheetBank)
+    .filter(item => !search || `${item.nome} ${item.cat} ${sheetBankName(item, groups)}`.toLocaleLowerCase('pt-BR').includes(search))
+    .sort((a, b) => {
+      if (state.sheetSort === 'date-asc') return String(a.data).localeCompare(String(b.data));
+      if (state.sheetSort === 'value-desc') return Math.abs(Number(b.val || 0)) - Math.abs(Number(a.val || 0));
+      if (state.sheetSort === 'category') return String(a.cat || '').localeCompare(String(b.cat || ''), 'pt-BR');
+      return String(b.data).localeCompare(String(a.data));
+    });
+}
+
+function renderFinanceSheet() {
+  const monthItems = monthTransactions(state.transactionMonth);
+  const groups = transactionBankGroups();
+  const categories = [...new Set(monthItems.map(item => item.cat || 'Outros'))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  const banks = [...new Set(monthItems.map(item => sheetBankName(item, groups)))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  if (state.sheetCategory !== 'todas' && !categories.includes(state.sheetCategory)) state.sheetCategory = 'todas';
+  if (state.sheetBank !== 'todos' && !banks.includes(state.sheetBank)) state.sheetBank = 'todos';
+
+  qs('#sheetMonth').value = state.transactionMonth;
+  qs('#sheetType').value = state.sheetType;
+  qs('#sheetCategory').innerHTML = '<option value="todas">Todas</option>' + categories.map(category => `<option value="${escapeHtml(category)}">${escapeHtml(category)}</option>`).join('');
+  qs('#sheetCategory').value = state.sheetCategory;
+  qs('#sheetBank').innerHTML = '<option value="todos">Todos</option>' + banks.map(bank => `<option value="${escapeHtml(bank)}">${escapeHtml(bank)}</option>`).join('');
+  qs('#sheetBank').value = state.sheetBank;
+  qs('#sheetSort').value = state.sheetSort;
+  if (qs('#sheetSearch').value !== state.sheetSearch) qs('#sheetSearch').value = state.sheetSearch;
+  qs('#sheetPeriodLabel').textContent = new Date(`${state.transactionMonth}-02T12:00:00`).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+
+  const rows = filteredSheetTransactions();
+  const income = moneyValue(rows.filter(item => item.tipo === 'entrada').reduce((sum, item) => sum + Math.abs(Number(item.val || 0)), 0));
+  const expenses = moneyValue(rows.filter(item => item.tipo === 'saida').reduce((sum, item) => sum + Math.abs(Number(item.val || 0)), 0));
+  const result = moneyValue(income - expenses);
+  qs('#sheetIncome').textContent = formatMoney(income);
+  qs('#sheetExpenses').textContent = formatMoney(expenses);
+  qs('#sheetResult').textContent = formatMoney(result);
+  qs('#sheetFooterResult').textContent = formatMoney(result);
+  ['#sheetResult', '#sheetFooterResult'].forEach(selector => {
+    qs(selector).classList.toggle('sheet-income', result > 0);
+    qs(selector).classList.toggle('sheet-expense', result < 0);
+  });
+  qs('#sheetCount').textContent = `${rows.length} ${rows.length === 1 ? 'lançamento' : 'lançamentos'}`;
+  qs('#sheetExportButton').disabled = rows.length === 0;
+  qs('#sheetRows').innerHTML = rows.map(item => {
+    const bank = sheetBankName(item, groups);
+    const method = bank === 'Sem banco' ? '-' : item.formaPagamento === 'credito' ? 'Crédito' : 'Débito';
+    return `<tr>
+      <td>${escapeHtml(formatDatePt(item.data))}</td>
+      <td class="sheet-description"><strong title="${escapeHtml(item.nome)}">${escapeHtml(item.nome)}</strong>${item.recorrente ? '<small>Recorrente</small>' : ''}</td>
+      <td>${escapeHtml(item.cat || 'Outros')}</td>
+      <td>${escapeHtml(bank)}</td>
+      <td>${method}</td>
+      <td class="amount sheet-income">${item.tipo === 'entrada' ? formatMoney(Math.abs(Number(item.val || 0))) : ''}</td>
+      <td class="amount sheet-expense">${item.tipo === 'saida' ? formatMoney(Math.abs(Number(item.val || 0))) : ''}</td>
+    </tr>`;
+  }).join('') || '<tr class="sheet-empty"><td colspan="7">Nenhum lançamento para este período e filtros.</td></tr>';
+
+  const byCategory = rows.filter(item => item.tipo === 'saida').reduce((totals, item) => {
+    const category = item.cat || 'Outros';
+    totals[category] = moneyValue((totals[category] || 0) + Math.abs(Number(item.val || 0)));
+    return totals;
+  }, Object.create(null));
+  qs('#sheetCategories').innerHTML = Object.entries(byCategory).sort((a, b) => b[1] - a[1]).map(([category, value]) => `
+    <div class="sheet-category-row">
+      <span>${escapeHtml(category)}</span><strong>${formatMoney(value)}</strong>
+      <div class="sheet-category-track"><span style="width:${expenses ? Math.min(100, value / expenses * 100) : 0}%"></span></div>
+    </div>
+  `).join('') || '<p class="sheet-empty-message">Nenhum gasto neste período e filtros.</p>';
+}
+
+function sheetCsvCell(value) {
+  const raw = String(value ?? '');
+  const safe = /^\s*[=+\-@]/.test(raw) ? `'${raw}` : raw;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
+function exportFinanceSheet() {
+  const rows = filteredSheetTransactions();
+  if (!rows.length) return;
+  const groups = transactionBankGroups();
+  const columns = [
+    ['Data', 'Descrição', 'Categoria', 'Banco', 'Forma', 'Entrada (R$)', 'Gasto (R$)', 'Recorrente'],
+    ...rows.map(item => [
+      formatDatePt(item.data), item.nome, item.cat || 'Outros', sheetBankName(item, groups),
+      sheetBankName(item, groups) === 'Sem banco' ? '' : (item.formaPagamento === 'credito' ? 'Crédito' : 'Débito'),
+      item.tipo === 'entrada' ? moneyValue(Math.abs(Number(item.val || 0))).toFixed(2).replace('.', ',') : '',
+      item.tipo === 'saida' ? moneyValue(Math.abs(Number(item.val || 0))).toFixed(2).replace('.', ',') : '',
+      item.recorrente ? 'Sim' : 'Não'
+    ])
+  ];
+  const blob = new Blob(['\uFEFF', columns.map(row => row.map(sheetCsvCell).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `lasttro-planilha-${state.transactionMonth}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
 }
 
 function buildAgendaItems() {
@@ -1309,6 +1427,7 @@ function renderFinancePrimaryAction() {
   const actions = {
     account: { modal: 'account', label: 'Banco', icon: 'fa-credit-card' },
     movements: { modal: 'transaction', label: 'Transacao', icon: 'fa-plus' },
+    sheet: { modal: 'transaction', label: 'Transação', icon: 'fa-plus' },
     investments: { modal: 'investment', label: 'Investimento', icon: 'fa-chart-line' },
     bank: { modal: 'bankDeposit', label: 'Guardar', icon: 'fa-arrow-down' },
   };
@@ -3658,6 +3777,27 @@ function bindEvents() {
     state.transactionCategory = 'todas';
     renderFinance();
   });
+
+  qs('#sheetMonth').addEventListener('change', event => {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(event.target.value)) return;
+    state.transactionMonth = event.target.value;
+    renderFinance();
+  });
+  [
+    ['#sheetType', 'sheetType', 'change'],
+    ['#sheetCategory', 'sheetCategory', 'change'],
+    ['#sheetBank', 'sheetBank', 'change'],
+    ['#sheetSearch', 'sheetSearch', 'input'],
+    ['#sheetSort', 'sheetSort', 'change']
+  ].forEach(([selector, key, eventName]) => {
+    qs(selector).addEventListener(eventName, event => {
+      state[key] = event.target.value;
+      if (key === 'sheetType') state.sheetCategory = 'todas';
+      renderFinanceSheet();
+      markPrivateValues();
+    });
+  });
+  qs('#sheetExportButton').addEventListener('click', exportFinanceSheet);
 
   qs('#sidebarToggle').addEventListener('click', () => qs('#sidebar').classList.toggle('collapsed'));
   qs('#menuButton').addEventListener('click', () => {
