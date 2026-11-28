@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const querystring = require('querystring');
 const { execSync } = require('child_process');
 const packageInfo = require('./package.json');
+const { parseMoneyCents, centsToMoney, accountDeltaCents, recalculateAccountBalances, validateTransactionAccounts, applyTransactionAccountEffect } = require('./finance-core');
 let webpush = null;
 
 try {
@@ -76,6 +77,7 @@ const initialData = {
 const sessions = new Map();
 let mysqlPool = null;
 let mysqlReady = false;
+let mutationQueue = Promise.resolve();
 
 function getGitCommit() {
   try {
@@ -120,6 +122,11 @@ async function readDb() {
 }
 
 async function writeDb(data) {
+  if (data.accountsData) {
+    for (const [email, userData] of Object.entries(data.accountsData)) {
+      data.accountsData[email] = normalizeUserData(userData);
+    }
+  }
   if (DATABASE_URL) {
     await ensureMysqlDb();
     await mysqlPool.execute(
@@ -397,10 +404,13 @@ function googleCallbackHtml(payload) {
 }
 
 function normalizeTransaction(item) {
-  const tipo = ['entrada', 'saida'].includes(item.tipo) ? item.tipo : 'saida';
-  const rawVal = moneyValue(item.val);
-  const val = tipo === 'saida' ? -Math.abs(rawVal) : Math.abs(rawVal);
-  const formaPagamento = item.formaPagamento === 'credito' && tipo === 'saida' ? 'credito' : 'debito';
+  const tipo = ['entrada', 'saida', 'transferencia'].includes(item.tipo) ? item.tipo : 'saida';
+  const amountCents = tipo === 'transferencia'
+    ? Number(item.amountCents ?? parseMoneyCents(item.val))
+    : Math.abs(parseMoneyCents(item.val) ?? NaN);
+  if (!Number.isSafeInteger(amountCents) || amountCents <= 0) throw new Error('Informe um valor valido maior que zero.');
+  const val = tipo === 'transferencia' ? 0 : centsToMoney(amountCents) * (tipo === 'saida' ? -1 : 1);
+  const formaPagamento = tipo === 'transferencia' ? 'transferencia' : item.formaPagamento === 'credito' && tipo === 'saida' ? 'credito' : 'debito';
   const parcelas = formaPagamento === 'credito'
     ? Math.min(120, Math.max(1, Math.trunc(parseDecimal(item.parcelas, 1)))) : 1;
   const parcelasPagas = parcelas > 1
@@ -408,9 +418,10 @@ function normalizeTransaction(item) {
   return {
     id: item.id || crypto.randomUUID(),
     nome: String(item.nome || 'Sem nome').trim(),
-    cat: String(item.cat || 'Diversos').trim(),
+    cat: tipo === 'transferencia' ? '' : String(item.cat || 'Diversos').trim(),
     tipo,
     val,
+    amountCents,
     data: item.data || new Date().toISOString().slice(0, 10),
     recorrente: item.recorrente === true || item.recorrente === 'true',
     formaPagamento,
@@ -418,27 +429,11 @@ function normalizeTransaction(item) {
     parcelasPagas,
     contaGrupoId: String(item.contaGrupoId || '').trim(),
     contaId: String(item.contaId || '').trim(),
+    toAccountId: tipo === 'transferencia' ? String(item.toAccountId || '').trim() : '',
     cartaoId: String(item.cartaoId || '').trim(),
     bancoNome: String(item.bancoNome || '').trim(),
-    icon: item.icon || (tipo === 'entrada' ? 'fa-coins' : 'fa-receipt')
+    icon: tipo === 'transferencia' ? 'fa-right-left' : item.icon || (tipo === 'entrada' ? 'fa-coins' : 'fa-receipt')
   };
-}
-
-function applyTransactionAccountEffect(data, transaction, direction = 1) {
-  if (!transaction?.formaPagamento) return;
-  const amount = Math.abs(moneyValue(transaction.val));
-  if (!amount) return;
-  const items = data.contasCartoes || [];
-  if (transaction.formaPagamento === 'credito' && transaction.tipo === 'saida') {
-    if (Number(transaction.parcelas || 1) > 1) return;
-    const card = items.find(item => item.id === transaction.cartaoId && item.tipo === 'cartao');
-    if (card) card.usado = moneyValue(Math.max(0, moneyValue(card.usado) + amount * direction));
-    return;
-  }
-  if (transaction.formaPagamento === 'debito') {
-    const account = items.find(item => item.id === transaction.contaId && item.tipo === 'conta');
-    if (account) account.saldo = moneyValue(moneyValue(account.saldo) + Number(transaction.val || 0) * direction);
-  }
 }
 
 async function refreshGoogleAccessToken(credentials) {
@@ -511,14 +506,15 @@ function withDefaults(db) {
 }
 
 function normalizeUserData(data = {}) {
+  const transacoes = data.transacoes || [];
   return {
-    transacoes: data.transacoes || [],
+    transacoes,
     metas: data.metas || [],
     trabalhos: data.trabalhos || [],
     saude: (data.saude || []).map(normalizeHealthItem),
     casa: (data.casa || []).map(normalizeHomeItem),
     orcamentos: normalizeBudgets(data.orcamentos),
-    contasCartoes: (data.contasCartoes || []).map(normalizeAccountCard),
+    contasCartoes: recalculateAccountBalances((data.contasCartoes || []).map(normalizeAccountCard), transacoes),
     investimentosCarteira: (data.investimentosCarteira || []).map(normalizeInvestment),
     banco: {
       saldo: moneyValue(data.banco?.saldo),
@@ -577,6 +573,9 @@ function normalizeAccountCard(item) {
     tipo: ['conta', 'cartao'].includes(item.tipo) ? item.tipo : 'cartao',
     bandeira: String(item.bandeira || 'Nao informado').trim(),
     saldo: moneyValue(item.saldo),
+    initialBalanceCents: item.tipo === 'conta' && Number.isSafeInteger(item.initialBalanceCents)
+      ? item.initialBalanceCents
+      : undefined,
     limite: moneyValue(item.limite),
     usado: moneyValue(item.usado),
     parceladoTotal,
@@ -1081,7 +1080,14 @@ async function handleApi(req, res, pathname) {
   }
 
   if (req.method === 'POST' && collection === 'transacoes') {
-    const created = normalizeTransaction(await readBody(req));
+    let created;
+    try {
+      created = normalizeTransaction(await readBody(req));
+    } catch (error) {
+      return send(res, 400, { error: error.message });
+    }
+    const validationError = validateTransactionAccounts(data, created);
+    if (validationError) return send(res, 400, { error: validationError });
     applyTransactionAccountEffect(data, created, 1);
     data.transacoes.unshift(created);
     await writeDb(db);
@@ -1177,7 +1183,19 @@ async function handleApi(req, res, pathname) {
       const index = data.transacoes.findIndex(item => item.id === id);
       if (index === -1) return send(res, 404, { error: 'Transacao nao encontrada' });
       applyTransactionAccountEffect(data, data.transacoes[index], -1);
-      data.transacoes[index] = normalizeTransaction({ ...data.transacoes[index], ...body, id });
+      let updated;
+      try {
+        const input = { ...data.transacoes[index], ...body, id };
+        if (input.tipo === 'transferencia' && Object.hasOwn(body, 'val') && !Object.hasOwn(body, 'amountCents')) {
+          delete input.amountCents;
+        }
+        updated = normalizeTransaction(input);
+      } catch (error) {
+        return send(res, 400, { error: error.message });
+      }
+      const validationError = validateTransactionAccounts(data, updated);
+      if (validationError) return send(res, 400, { error: validationError });
+      data.transacoes[index] = updated;
       applyTransactionAccountEffect(data, data.transacoes[index], 1);
       await writeDb(db);
       return send(res, 200, data.transacoes[index]);
@@ -1185,7 +1203,13 @@ async function handleApi(req, res, pathname) {
     if (name === 'contas-cartoes') {
       const index = data.contasCartoes.findIndex(item => item.id === id);
       if (index === -1) return send(res, 404, { error: 'Conta ou cartao nao encontrado' });
-      data.contasCartoes[index] = normalizeAccountCard({ ...data.contasCartoes[index], ...body, id });
+      const updated = { ...data.contasCartoes[index], ...body, id };
+      if (updated.tipo === 'conta' && Object.hasOwn(body, 'saldo')) {
+        const requestedBalance = parseMoneyCents(body.saldo);
+        if (requestedBalance === null) return send(res, 400, { error: 'Saldo invalido' });
+        updated.initialBalanceCents = requestedBalance - accountDeltaCents(data.transacoes, id);
+      }
+      data.contasCartoes[index] = normalizeAccountCard(updated);
       await writeDb(db);
       return send(res, 200, data.contasCartoes[index]);
     }
@@ -1221,6 +1245,18 @@ async function handleApi(req, res, pathname) {
 
   if (match && req.method === 'DELETE') {
     const [, name, id] = match;
+    if (name === 'contas-cartoes') {
+      const account = data.contasCartoes.find(item => item.id === id);
+      if (!account) return send(res, 404, { error: 'Conta ou cartao nao encontrado' });
+      const linked = data.transacoes.some(item => item.contaId === id || item.toAccountId === id || item.cartaoId === id);
+      if (linked) return send(res, 409, { error: 'Esta conta ou cartao tem movimentacoes. Preserve o historico antes de excluir.' });
+      if (account.tipo === 'conta' && parseMoneyCents(account.saldo) !== 0) {
+        return send(res, 409, { error: 'Transfira o saldo antes de excluir esta conta.' });
+      }
+      if (account.tipo === 'cartao' && (parseMoneyCents(account.usado) !== 0 || parseMoneyCents(account.parceladoTotal) !== 0)) {
+        return send(res, 409, { error: 'Quite a fatura antes de excluir este cartao.' });
+      }
+    }
     if (name === 'transacoes') {
       const transaction = data.transacoes.find(item => item.id === id);
       applyTransactionAccountEffect(data, transaction, -1);
@@ -1265,7 +1301,12 @@ const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, `http://${req.headers.host}`);
     if (url.pathname.startsWith('/api/')) {
-      return await handleApi(req, res, url.pathname);
+      if (req.method === 'GET' && url.pathname !== '/api/auth/google/callback') {
+        return await handleApi(req, res, url.pathname);
+      }
+      const operation = mutationQueue.then(() => handleApi(req, res, url.pathname));
+      mutationQueue = operation.catch(() => {});
+      return await operation;
     }
     await serveStatic(req, res, url.pathname);
   } catch (error) {
@@ -1273,8 +1314,12 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, HOST, () => {
-  console.log(`LASTTRO rodando em http://localhost:${PORT}`);
-});
+if (require.main === module) {
+  server.listen(PORT, HOST, () => {
+    console.log(`LASTTRO rodando em http://localhost:${PORT}`);
+  });
+}
+
+module.exports = { server, createSession };
 
 

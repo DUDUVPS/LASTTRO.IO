@@ -4,7 +4,8 @@
   "private": true,
   "description": "Dashboard de gestao pessoal LASTTRO com frontend e backend local.",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node test/finance-core.test.js"
   },
   "dependencies": {
     "mysql2": "^3.11.5",

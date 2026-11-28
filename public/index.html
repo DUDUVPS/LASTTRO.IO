@@ -286,6 +286,7 @@
 
           <div class="finance-panel" id="finance-tab-movements">
             <div class="movement-period">
+              <button class="pill-button" id="newTransferButton" type="button"><i class="fa-solid fa-right-left"></i><span>Transferir entre contas</span></button>
               <label>Mês das movimentações<input id="transactionMonth" type="month"></label>
             </div>
             <section class="finance-insights" id="financeInsights"></section>
@@ -325,6 +326,7 @@
               <button class="filter active" data-filter="todos">Todos</button>
               <button class="filter" data-filter="entrada">Entradas</button>
               <button class="filter" data-filter="saida">Saídas</button>
+              <button class="filter" data-filter="transferencia">Transferências</button>
             </div>
 
             <section class="category-panel">
@@ -614,6 +616,20 @@
         <button class="ghost-button" value="cancel" type="submit" formnovalidate>Cancelar</button>
         <button class="primary-button" value="default" type="submit"><i class="fa-solid fa-check"></i><span>Salvar</span></button>
       </div>
+    </form>
+  </dialog>
+
+  <dialog id="transferDialog">
+    <form id="transferForm">
+      <div class="dialog-head"><h3>Transferir entre contas</h3><button class="icon-button" id="closeTransferButton" type="button" aria-label="Fechar"><i class="fa-solid fa-xmark"></i></button></div>
+      <div class="form-grid">
+        <label>Conta de origem<select id="transferSource" name="contaId" required></select></label>
+        <label>Conta de destino<select id="transferTarget" name="toAccountId" required></select></label>
+        <label>Valor<input id="transferAmount" name="valor" type="text" inputmode="decimal" placeholder="0,00" required></label>
+        <label>Data<input id="transferDate" name="data" type="date" required></label>
+        <p class="transfer-note">A transferência move o saldo entre contas. Não entra nas receitas, despesas ou orçamento do mês.</p>
+      </div>
+      <div class="dialog-actions"><button class="ghost-button" id="cancelTransferButton" type="button">Cancelar</button><button class="primary-button" id="saveTransferButton" type="submit"><i class="fa-solid fa-check"></i><span>Transferir</span></button></div>
     </form>
   </dialog>
 

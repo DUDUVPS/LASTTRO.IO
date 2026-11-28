@@ -169,6 +169,7 @@ function escapeHtml(value) {
 
 function transactionStyle(tipo) {
   if (tipo === 'entrada') return { color: 'var(--green)', bg: 'rgba(168,85,247,.12)' };
+  if (tipo === 'transferencia') return { color: 'var(--blue)', bg: 'rgba(74,158,255,.12)' };
   return { color: 'var(--red)', bg: 'rgba(232,77,77,.12)' };
 }
 
@@ -753,7 +754,10 @@ function renderFinance() {
   renderBank();
 
   const list = qs('#transactionsList');
-  const movementTransactions = monthTransactions(state.transactionMonth);
+  const movementTransactions = [
+    ...monthTransactions(state.transactionMonth),
+    ...state.data.transacoes.filter(item => item.tipo === 'transferencia' && String(item.data || '').startsWith(state.transactionMonth))
+  ];
   qs('#transactionMonth').value = state.transactionMonth;
   const base = state.transactionFilter === 'todos'
     ? movementTransactions
@@ -1305,7 +1309,7 @@ function renderMonthlyStatements() {
   const container = qs('#monthlyStatements');
   if (!container) return;
   const groups = state.data.transacoes
-    .filter(item => item.tipo !== 'investimento')
+    .filter(item => item.tipo === 'entrada' || item.tipo === 'saida')
     .filter(item => /^\d{4}-\d{2}-\d{2}$/.test(String(item.data || '')))
     .reduce((acc, item) => {
       const month = String(item.data || '').slice(0, 7);
@@ -1360,7 +1364,7 @@ function downloadMonthlyStatement(month) {
     return;
   }
   const transactions = state.data.transacoes
-    .filter(item => item.tipo !== 'investimento')
+    .filter(item => item.tipo === 'entrada' || item.tipo === 'saida')
     .filter(item => isTransactionInsideStatement(item, period))
     .sort((a, b) => new Date(a.data) - new Date(b.data));
   if (!transactions.length) {
@@ -1531,7 +1535,8 @@ function toggleCustomCategoryField() {
 }
 
 function renderMovementCategories(transactions) {
-  const byCategory = transactions.reduce((acc, item) => {
+  const categorized = transactions.filter(item => item.tipo !== 'transferencia');
+  const byCategory = categorized.reduce((acc, item) => {
     const key = item.cat || 'Diversos';
     if (!acc[key]) acc[key] = { nome: key, total: 0, count: 0 };
     acc[key].total += Number(item.val || 0);
@@ -1539,7 +1544,7 @@ function renderMovementCategories(transactions) {
     return acc;
   }, {});
   const categories = Object.values(byCategory).sort((a, b) => Math.abs(b.total) - Math.abs(a.total));
-  const allTotal = transactions.reduce((sum, item) => sum + Number(item.val || 0), 0);
+  const allTotal = categorized.reduce((sum, item) => sum + Number(item.val || 0), 0);
 
   qs('#categoryFilterLabel').textContent = state.transactionCategory === 'todas' ? 'Todas' : state.transactionCategory;
   qs('#movementCategories').innerHTML = [
@@ -1577,8 +1582,9 @@ function renderFinancePrimaryAction() {
 }
 
 function sortTransactions(a, b) {
-  if (state.transactionSort === 'value-desc') return Math.abs(b.val) - Math.abs(a.val);
-  if (state.transactionSort === 'value-asc') return Math.abs(a.val) - Math.abs(b.val);
+  const amount = item => Math.abs(Number(item.val || 0)) || Number(item.amountCents || 0) / 100;
+  if (state.transactionSort === 'value-desc') return amount(b) - amount(a);
+  if (state.transactionSort === 'value-asc') return amount(a) - amount(b);
   if (state.transactionSort === 'name') return a.nome.localeCompare(b.nome, 'pt-BR');
   return new Date(b.data) - new Date(a.data);
 }
@@ -1602,7 +1608,7 @@ function monthLabel(month) {
 
 function monthTransactions(month) {
   return state.data.transacoes
-    .filter(item => item.tipo !== 'investimento')
+    .filter(item => item.tipo === 'entrada' || item.tipo === 'saida')
     .filter(item => String(item.data || '').startsWith(month));
 }
 
@@ -2438,6 +2444,17 @@ function workMiniTemplate(work) {
 
 function transactionCardTemplate(item) {
   const style = transactionStyle(item.tipo);
+  if (item.tipo === 'transferencia') {
+    const accounts = state.data.contasCartoes || [];
+    const source = accounts.find(account => account.id === item.contaId)?.nome || 'Conta de origem';
+    const target = accounts.find(account => account.id === item.toAccountId)?.nome || 'Conta de destino';
+    return `<article class="list-card">
+      <div class="card-icon" style="background:${style.bg};color:${style.color}"><i class="fa-solid fa-right-left"></i></div>
+      <div class="card-main"><strong>Transferência</strong><span>${escapeHtml(item.data)} · ${escapeHtml(source)} → ${escapeHtml(target)}</span><span class="card-note">Não conta como receita ou gasto</span></div>
+      <div class="card-value" style="color:${style.color}">${formatMoney(Number(item.amountCents || 0) / 100)}</div>
+      <button class="delete-button" data-delete="transacoes" data-id="${escapeHtml(item.id)}" aria-label="Excluir transferência"><i class="fa-regular fa-trash-can"></i></button>
+    </article>`;
+  }
   const recurring = item.recorrente ? ' recorrente' : '';
   const payment = transactionPaymentLabel(item);
   const note = item.icon === 'fa-file-invoice-dollar' || item.cat === 'Boleto'
@@ -2649,6 +2666,58 @@ function transactionPaymentLabel(item) {
   const method = item.formaPagamento === 'credito' ? 'Credito' : 'Debito';
   const installments = item.formaPagamento === 'credito' && Number(item.parcelas || 1) > 1 ? ` · ${item.parcelas}x` : '';
   return `${bank} - ${method}${installments}`;
+}
+
+function openTransferDialog() {
+  const accounts = (state.data?.contasCartoes || []).filter(item => item.tipo === 'conta');
+  if (accounts.length < 2) {
+    showToast('Cadastre duas contas', 'A transferência precisa de uma conta de origem e outra de destino.');
+    return;
+  }
+  const options = accounts.map(account => `<option value="${escapeHtml(account.id)}">${escapeHtml(account.nome)}</option>`).join('');
+  qs('#transferForm').reset();
+  qs('#transferSource').innerHTML = options;
+  qs('#transferTarget').innerHTML = options;
+  const source = accounts.reduce((best, account) => Number(account.saldo || 0) > Number(best.saldo || 0) ? account : best);
+  qs('#transferSource').value = source.id;
+  qs('#transferTarget').value = accounts.find(account => account.id !== source.id).id;
+  const today = new Date().toISOString().slice(0, 10);
+  qs('#transferDate').value = today.startsWith(state.transactionMonth) ? today : `${state.transactionMonth}-01`;
+  qs('#transferDialog').showModal();
+  qs('#transferAmount').focus();
+}
+
+async function submitTransfer(event) {
+  event.preventDefault();
+  const source = qs('#transferSource').value;
+  const target = qs('#transferTarget').value;
+  const value = qs('#transferAmount').value.trim();
+  if (source === target) {
+    showToast('Contas iguais', 'Escolha uma conta de destino diferente.');
+    return;
+  }
+  const button = qs('#saveTransferButton');
+  button.disabled = true;
+  try {
+    await api('/api/transacoes', {
+      method: 'POST',
+      body: JSON.stringify({
+        tipo: 'transferencia',
+        nome: 'Transferência entre contas',
+        val: value,
+        data: qs('#transferDate').value,
+        contaId: source,
+        toAccountId: target
+      })
+    });
+    qs('#transferDialog').close();
+    await loadDashboard();
+    showToast('Transferência concluída', 'Os saldos das duas contas foram atualizados.');
+  } catch (error) {
+    showToast('Transferência não realizada', safeApiError(error.message));
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function findRelatedAccountParts(item) {
@@ -3490,8 +3559,12 @@ function updateStudySubjectMode() {
 }
 
 async function deleteEntity(collection, id) {
-  await api(`/api/${collection}/${id}`, { method: 'DELETE' });
-  await loadDashboard();
+  try {
+    await api(`/api/${collection}/${id}`, { method: 'DELETE' });
+    await loadDashboard();
+  } catch (error) {
+    showToast('Não foi possível excluir', safeApiError(error.message) || 'Tente novamente.');
+  }
 }
 
 async function returnBankWithdrawal(id) {
@@ -3915,6 +3988,11 @@ function bindEvents() {
     state.transactionMonth = event.target.value;
     state.transactionCategory = 'todas';
     renderFinance();
+  });
+  qs('#newTransferButton').addEventListener('click', openTransferDialog);
+  qs('#transferForm').addEventListener('submit', submitTransfer);
+  ['#closeTransferButton', '#cancelTransferButton'].forEach(selector => {
+    qs(selector).addEventListener('click', () => qs('#transferDialog').close());
   });
 
   qs('#sheetMonth').addEventListener('change', event => {
