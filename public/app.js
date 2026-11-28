@@ -29,6 +29,7 @@ const state = {
   monthlyTrendChart: null,
   modalType: null,
   editing: null,
+  payingInvoice: null,
   workKind: 'Trabalho',
   homeKind: 'despensa',
   healthKind: 'alimentacao',
@@ -169,7 +170,7 @@ function escapeHtml(value) {
 
 function transactionStyle(tipo) {
   if (tipo === 'entrada') return { color: 'var(--green)', bg: 'rgba(168,85,247,.12)' };
-  if (tipo === 'transferencia') return { color: 'var(--blue)', bg: 'rgba(74,158,255,.12)' };
+  if (tipo === 'transferencia' || tipo === 'pagamento_fatura') return { color: 'var(--blue)', bg: 'rgba(74,158,255,.12)' };
   return { color: 'var(--red)', bg: 'rgba(232,77,77,.12)' };
 }
 
@@ -571,7 +572,13 @@ function mobileDueItems() {
       return { name: card.nome.replace(/\s*credito$/i, '') || 'Cartão', value, date: localDateKey(next), icon: 'fa-credit-card' };
     })
     .filter(Boolean);
-  return [...bills, ...cards].sort((a, b) => a.date.localeCompare(b.date));
+  const invoices = (state.data.faturas || [])
+    .filter(invoice => invoice.openCents > 0)
+    .map(invoice => {
+      const card = state.data.contasCartoes.find(item => item.id === invoice.cardId);
+      return { name: `${card?.nome?.replace(/\s*credito$/i, '') || 'Cartão'} · ${monthLabel(invoice.month)}`, value: invoice.openCents / 100, date: invoice.dueDate, icon: 'fa-credit-card' };
+    });
+  return [...bills, ...cards, ...invoices].sort((a, b) => a.date.localeCompare(b.date));
 }
 
 function mobileDueIcon(name) {
@@ -756,12 +763,12 @@ function renderFinance() {
   const list = qs('#transactionsList');
   const movementTransactions = [
     ...monthTransactions(state.transactionMonth),
-    ...state.data.transacoes.filter(item => item.tipo === 'transferencia' && String(item.data || '').startsWith(state.transactionMonth))
+    ...state.data.transacoes.filter(item => ['transferencia', 'pagamento_fatura'].includes(item.tipo) && String(item.data || '').startsWith(state.transactionMonth))
   ];
   qs('#transactionMonth').value = state.transactionMonth;
   const base = state.transactionFilter === 'todos'
     ? movementTransactions
-    : movementTransactions.filter(item => item.tipo === state.transactionFilter);
+    : movementTransactions.filter(item => item.tipo === state.transactionFilter || state.transactionFilter === 'transferencia' && item.tipo === 'pagamento_fatura');
   const search = state.transactionSearch.trim().toLowerCase();
   const filtered = base
     .filter(item => state.transactionCategory === 'todas' || item.cat === state.transactionCategory)
@@ -1732,8 +1739,8 @@ function renderAccountsCards() {
   const accounts = items.filter(item => item.tipo === 'conta');
   const cards = items.filter(item => item.tipo === 'cartao');
   const accountBalance = accounts.reduce((sum, item) => sum + Number(item.saldo || 0), 0);
-  const cardUsed = cards.reduce((sum, item) => sum + Number(item.usado || 0) + cardInstallmentTotals(item).current, 0);
-  const cardCommitted = cards.reduce((sum, item) => sum + Number(item.usado || 0) + cardInstallmentTotals(item).remaining, 0);
+  const cardUsed = cards.reduce((sum, item) => sum + cardOpenAmount(item), 0);
+  const cardCommitted = cards.reduce((sum, item) => sum + Number(item.usado || 0) + cardInstallmentTotals(item).remaining + cardInvoicesFor(item).reduce((total, invoice) => total + invoice.openCents / 100, 0), 0);
   const cardLimit = cards.reduce((sum, item) => sum + Number(item.limite || 0), 0);
   const availableLimit = Math.max(0, cardLimit - cardCommitted);
 
@@ -2444,6 +2451,17 @@ function workMiniTemplate(work) {
 
 function transactionCardTemplate(item) {
   const style = transactionStyle(item.tipo);
+  if (item.tipo === 'pagamento_fatura') {
+    const accounts = state.data.contasCartoes || [];
+    const account = accounts.find(entry => entry.id === item.contaId)?.nome || 'Conta';
+    const card = accounts.find(entry => entry.id === item.cartaoId)?.nome || 'Cartao';
+    return `<article class="list-card">
+      <div class="card-icon" style="background:${style.bg};color:${style.color}"><i class="fa-solid fa-file-invoice-dollar"></i></div>
+      <div class="card-main"><strong>Pagamento de fatura</strong><span>${escapeHtml(item.data)} · ${escapeHtml(account)} → ${escapeHtml(card)}</span><span class="card-note">Fatura ${escapeHtml(item.invoiceMonth)} · nao e uma nova despesa</span></div>
+      <div class="card-value" style="color:${style.color}">${formatMoney(Number(item.amountCents || 0) / 100)}</div>
+      <button class="delete-button" data-delete="transacoes" data-id="${escapeHtml(item.id)}" aria-label="Excluir pagamento"><i class="fa-regular fa-trash-can"></i></button>
+    </article>`;
+  }
   if (item.tipo === 'transferencia') {
     const accounts = state.data.contasCartoes || [];
     const source = accounts.find(account => account.id === item.contaId)?.nome || 'Conta de origem';
@@ -2460,7 +2478,7 @@ function transactionCardTemplate(item) {
   const note = item.icon === 'fa-file-invoice-dollar' || item.cat === 'Boleto'
     ? 'Boleto pago registrado no financeiro'
     : item.tipo === 'saida'
-      ? 'Despesa lancada no fluxo mensal'
+      ? item.invoiceStartMonth ? `Compra no credito · primeira fatura ${item.invoiceStartMonth}` : 'Despesa lancada no fluxo mensal'
       : 'Receita adicionada ao saldo';
   return `
     <article class="list-card">
@@ -2543,7 +2561,7 @@ function transactionPaymentMethods(group, type) {
   if (!group) return [];
   const methods = [];
   if (group.account) methods.push({ value: 'debito', label: 'Debito', hint: `Saldo ${formatMoney(group.account.saldo || 0)}` });
-  if (type === 'saida' && group.card) methods.push({ value: 'credito', label: 'Credito', hint: `Fatura ${formatMoney(Number(group.card.usado || 0) + cardInstallmentTotals(group.card).current)}` });
+  if (type === 'saida' && group.card) methods.push({ value: 'credito', label: 'Credito', hint: `Aberto ${formatMoney(cardOpenAmount(group.card))}` });
   return methods;
 }
 
@@ -2610,13 +2628,13 @@ function updateTransactionPaymentOptions() {
   if (!preview) return;
   const method = methodSelect.value;
   const balance = group?.account ? formatMoney(group.account.saldo || 0) : 'sem saldo cadastrado';
-  const invoice = group?.card ? formatMoney(Number(group.card.usado || 0) + cardInstallmentTotals(group.card).current) : 'sem cartao';
+  const invoice = group?.card ? formatMoney(cardOpenAmount(group.card)) : 'sem cartao';
   const amount = Math.abs(moneyValue(qs('[name="val"]', form)?.value || 0));
   const count = Number(installmentsInput?.value || 1);
   const installment = Number.isInteger(count) && count > 1 && count <= 120 && amount
     ? ` Compra de ${formatMoney(amount)} em ${count}x; primeira parcela ${formatMoney(cardInstallmentInfo({ parceladoTotal: amount, parcelas: count }).current)}.` : '';
   preview.innerHTML = method === 'credito'
-    ? `<i class="fa-solid fa-credit-card"></i><span>${escapeHtml(group?.title || 'Banco')} vai receber esta saida na fatura. Fatura atual: <strong>${invoice}</strong>.${installment}</span>`
+    ? `<i class="fa-solid fa-credit-card"></i><span>${escapeHtml(group?.title || 'Banco')} vai receber esta saida na proxima fatura conforme o fechamento. Em aberto: <strong>${invoice}</strong>.${installment}</span>`
     : `<i class="fa-solid fa-wallet"></i><span>${escapeHtml(group?.title || 'Banco')} vai usar o saldo da conta. Saldo atual: <strong>${balance}</strong>.</span>`;
 }
 
@@ -2745,8 +2763,8 @@ function accountGroupTemplate(group) {
   const cards = group.cards || [];
   const mainCard = cards[0];
   const balance = Number(account?.saldo || 0);
-  const used = cards.reduce((sum, card) => sum + Number(card.usado || 0) + cardInstallmentTotals(card).current, 0);
-  const committed = cards.reduce((sum, card) => sum + Number(card.usado || 0) + cardInstallmentTotals(card).remaining, 0);
+  const used = cards.reduce((sum, card) => sum + cardOpenAmount(card), 0);
+  const committed = cards.reduce((sum, card) => sum + Number(card.usado || 0) + cardInstallmentTotals(card).remaining + cardInvoicesFor(card).reduce((total, invoice) => total + invoice.openCents / 100, 0), 0);
   const limit = cards.reduce((sum, card) => sum + Number(card.limite || 0), 0);
   const pct = limit > 0 ? Math.min(100, Math.round((committed / limit) * 100)) : 0;
   const available = Math.max(0, limit - committed);
@@ -2779,14 +2797,18 @@ function accountGroupTemplate(group) {
         <span>Credito</span>
         ${cards.length ? `
           <div class="bank-card-value">
-            <small>fatura</small>
+            <small>em aberto</small>
             <strong>${formatMoney(used)}</strong>
           </div>
           ${cards.map(card => {
             const plan = cardInstallmentInfo(card);
             const manual = plan.total ? `<div class="credit-installment"><span><i class="fa-solid fa-layer-group"></i> Parcelado ${formatMoney(plan.total)} em ${plan.count}x de ${formatMoney(plan.current || plan.average)}</span><small>${plan.paid}/${plan.count} pagas · ${formatMoney(plan.remaining)} ainda comprometidos</small></div>` : '';
-            const purchases = cardTransactionInstallments(card).map(({ transaction, plan: purchase }) => `<div class="credit-installment"><span><i class="fa-solid fa-layer-group"></i> ${escapeHtml(transaction.nome)} · ${purchase.count}x de ${formatMoney(purchase.current || purchase.average)}</span><small>${purchase.paid}/${purchase.count} pagas · ${formatMoney(purchase.remaining)} comprometidos</small>${purchase.paid < purchase.count ? `<button class="credit-installment-pay" type="button" data-pay-installment="${escapeHtml(transaction.id)}">Marcar parcela paga</button>` : ''}</div>`).join('');
-            return manual + purchases;
+            const purchases = cardTransactionInstallments(card).map(({ transaction, plan: purchase }) => `<div class="credit-installment"><span><i class="fa-solid fa-layer-group"></i> ${escapeHtml(transaction.nome)} · ${purchase.count}x de ${formatMoney(purchase.current || purchase.average)}</span><small>${purchase.paid}/${purchase.count} pagas · ${formatMoney(purchase.remaining)} comprometidos</small></div>`).join('');
+            const legacy = Number(card.usado || 0) > 0 ? `<div class="credit-installment"><span>Saldo anterior ${formatMoney(card.usado)}</span><small>Valor cadastrado antes das faturas mensais; ajuste pelo editor do banco.</small></div>` : '';
+            const invoices = cardInvoicesFor(card).filter(invoice => invoice.openCents > 0).map(invoice => invoiceRowTemplate(invoice, card)).join('');
+            const paid = cardInvoicesFor(card).filter(invoice => invoice.totalCents > 0 && invoice.openCents === 0);
+            const history = paid.length ? `<details class="invoice-history"><summary>${paid.length} ${paid.length === 1 ? 'fatura paga' : 'faturas pagas'}</summary>${paid.map(invoice => invoiceRowTemplate(invoice, card)).join('')}</details>` : '';
+            return `<div class="invoice-cycle">Fecha dia ${card.fechamento || 1} · vence dia ${card.vencimento || 1}</div>${legacy}${manual}${purchases}${invoices}${history}`;
           }).join('')}
           <div class="credit-scale">
             <div><small>0</small><small>${formatMoney(limit).replace('R$', '').trim()}</small></div>
@@ -2823,8 +2845,28 @@ function cardInstallmentInfo(card) {
 function cardTransactionInstallments(card) {
   if (!card?.id) return [];
   return (state.data?.transacoes || [])
-    .filter(transaction => transaction.cartaoId === card.id && transaction.formaPagamento === 'credito' && transaction.tipo === 'saida' && Number(transaction.parcelas || 1) > 1)
+    .filter(transaction => transaction.cartaoId === card.id && transaction.formaPagamento === 'credito' && transaction.tipo === 'saida' && !transaction.invoiceStartMonth && Number(transaction.parcelas || 1) > 1)
     .map(transaction => ({ transaction, plan: cardInstallmentInfo({ parceladoTotal: Math.abs(Number(transaction.val || 0)), parcelas: transaction.parcelas, parcelasPagas: transaction.parcelasPagas || 0 }) }));
+}
+
+function cardInvoicesFor(card) {
+  return (state.data?.faturas || []).filter(invoice => invoice.cardId === card.id);
+}
+
+function invoiceRowTemplate(invoice, card) {
+  const paid = invoice.openCents === 0;
+  const items = invoice.items.map(item => `<div><span>${escapeHtml(item.name)}${item.count > 1 ? ` · ${item.installment}/${item.count}` : ''}</span><strong>${formatMoney(item.amountCents / 100)}</strong></div>`).join('');
+  return `<div class="invoice-row">
+    <div><strong>${escapeHtml(monthLabel(invoice.month))}</strong><small>Vence ${escapeHtml(formatDatePt(invoice.dueDate))} · ${invoice.items.length} ${invoice.items.length === 1 ? 'parcela' : 'parcelas'}</small></div>
+    <strong>${paid ? 'Paga' : formatMoney(invoice.openCents / 100)}</strong>
+    ${paid ? '' : `<button type="button" class="credit-installment-pay" data-pay-invoice="${escapeHtml(card.id)}" data-invoice-month="${escapeHtml(invoice.month)}">Pagar</button>`}
+    <details class="invoice-breakdown"><summary>Ver compras</summary><div>${items}</div></details>
+  </div>`;
+}
+
+function cardOpenAmount(card) {
+  return Number(card.usado || 0) + cardInstallmentTotals(card).current
+    + cardInvoicesFor(card).reduce((total, invoice) => total + invoice.openCents / 100, 0);
 }
 
 function cardInstallmentTotals(card) {
@@ -3320,7 +3362,8 @@ function openModal(type, editItem = null) {
         </label>
         <div class="account-edit-grid three">
           ${field('limite', 'Limite total', 'number', card?.limite ?? '0', false)}
-          ${field('usado', 'Fatura atual sem parcelas', 'number', card?.usado ?? '0', false)}
+          ${field('usado', 'Saldo anterior sem parcelas', 'number', card?.usado ?? '0', false)}
+          ${field('fechamento', 'Dia do fechamento', 'number', card?.fechamento ?? '1', false)}
           ${field('vencimento', 'Vencimento', 'number', card?.vencimento ?? '1', false)}
         </div>
         <div class="account-edit-title"><i class="fa-solid fa-layer-group"></i><span>Compra parcelada</span></div>
@@ -3462,6 +3505,12 @@ async function submitBankAccount(data) {
   const bandeira = String(data.bandeira || nome).trim();
   const groupId = editing.groupId || newGroupId();
   const creditEnabled = data.creditoAtivo === 'true';
+  const closingDay = Number(data.fechamento || 1);
+  const dueDay = Number(data.vencimento || 1);
+  if (creditEnabled && (!Number.isInteger(closingDay) || closingDay < 1 || closingDay > 28 || !Number.isInteger(dueDay) || dueDay < 1 || dueDay > 31)) {
+    showToast('Datas do cartao invalidas', 'Fechamento deve ser de 1 a 28 e vencimento de 1 a 31.');
+    return false;
+  }
   if (creditEnabled && Number(data.parceladoTotal || 0) > 0 && (!Number.isInteger(Number(data.parcelas)) || Number(data.parcelas) < 1 || Number(data.parcelas) > 120 || !Number.isInteger(Number(data.parcelasPagas)) || Number(data.parcelasPagas) < 0 || Number(data.parcelasPagas) > Number(data.parcelas))) {
     showToast('Parcelamento invalido', 'Informe de 1 a 120 parcelas e quantas ja foram pagas.');
     return false;
@@ -3487,7 +3536,8 @@ async function submitBankAccount(data) {
     parceladoTotal: data.parceladoTotal || 0,
     parcelas: data.parcelas || 0,
     parcelasPagas: data.parcelasPagas || 0,
-    vencimento: data.vencimento || 1
+    fechamento: closingDay,
+    vencimento: dueDay
   };
 
   const accountPath = editing.accountId ? `/api/contas-cartoes/${editing.accountId}` : '/api/contas-cartoes';
@@ -3523,7 +3573,7 @@ function updateAccountCreditMode() {
   const section = toggle?.closest('.account-edit-section');
   if (!toggle || !section) return;
   const enabled = toggle.checked;
-  qsa('input[name="limite"], input[name="usado"], input[name="vencimento"], input[name="parceladoTotal"], input[name="parcelas"], input[name="parcelasPagas"]', section).forEach(input => {
+  qsa('input[name="limite"], input[name="usado"], input[name="fechamento"], input[name="vencimento"], input[name="parceladoTotal"], input[name="parcelas"], input[name="parcelasPagas"]', section).forEach(input => {
     input.disabled = !enabled;
   });
   section.classList.toggle('credit-disabled', !enabled);
@@ -3805,22 +3855,45 @@ async function duplicateTransaction(id) {
   openModal('transaction', copy);
 }
 
-async function payCreditInstallment(id, button) {
-  const transaction = (state.data?.transacoes || []).find(item => item.id === id);
-  if (!transaction || Number(transaction.parcelas || 1) <= 1) return;
-  const paid = Number(transaction.parcelasPagas || 0);
-  if (paid >= Number(transaction.parcelas)) return;
+function openInvoicePayment(cardId, month) {
+  const card = (state.data?.contasCartoes || []).find(item => item.id === cardId && item.tipo === 'cartao');
+  const invoice = cardInvoicesFor(card || {}).find(item => item.month === month && item.openCents > 0);
+  const accounts = (state.data?.contasCartoes || []).filter(item => item.tipo === 'conta');
+  if (!card || !invoice) return;
+  if (!accounts.length) {
+    showToast('Cadastre uma conta', 'O pagamento da fatura precisa sair de uma conta com saldo.');
+    return;
+  }
+  state.payingInvoice = { cardId, month };
+  qs('#invoicePaymentSummary').textContent = `${card.nome} · ${monthLabel(month)} · vence ${formatDatePt(invoice.dueDate)} · aberto ${formatMoney(invoice.openCents / 100)}`;
+  qs('#invoicePaymentAccount').innerHTML = accounts.map(account => `<option value="${escapeHtml(account.id)}">${escapeHtml(account.nome)} · ${formatMoney(account.saldo)}</option>`).join('');
+  const related = accounts.find(account => account.groupId === card.groupId);
+  if (related) qs('#invoicePaymentAccount').value = related.id;
+  qs('#invoicePaymentAmount').value = (invoice.openCents / 100).toFixed(2).replace('.', ',');
+  qs('#invoicePaymentDialog').showModal();
+  qs('#invoicePaymentAmount').focus();
+}
+
+async function submitInvoicePayment(event) {
+  event.preventDefault();
+  if (!state.payingInvoice) return;
+  const button = qs('#saveInvoicePaymentButton');
   button.disabled = true;
+  let saved = false;
   try {
-    await api(`/api/transacoes/${encodeURIComponent(id)}`, {
-      method: 'PUT',
-      body: JSON.stringify({ parcelasPagas: paid + 1 })
+    await api('/api/faturas/pagar', {
+      method: 'POST',
+      body: JSON.stringify({ ...state.payingInvoice, contaId: qs('#invoicePaymentAccount').value, valor: qs('#invoicePaymentAmount').value })
     });
+    saved = true;
+    qs('#invoicePaymentDialog').close();
+    state.payingInvoice = null;
     await loadDashboard();
-    showToast('Parcela registrada', `${paid + 1} de ${transaction.parcelas} pagas.`);
+    showToast('Fatura paga', 'O saldo da conta e o valor aberto foram atualizados.');
   } catch (error) {
+    showToast(saved ? 'Pagamento registrado' : 'Pagamento nao realizado', saved ? 'Atualize a pagina para conferir os saldos.' : safeApiError(error.message));
+  } finally {
     button.disabled = false;
-    showToast('Nao foi possivel registrar', safeApiError(error.message));
   }
 }
 
@@ -3993,6 +4066,11 @@ function bindEvents() {
   qs('#transferForm').addEventListener('submit', submitTransfer);
   ['#closeTransferButton', '#cancelTransferButton'].forEach(selector => {
     qs(selector).addEventListener('click', () => qs('#transferDialog').close());
+  });
+  qs('#invoicePaymentForm').addEventListener('submit', submitInvoicePayment);
+  qs('#invoicePaymentDialog').addEventListener('close', () => { state.payingInvoice = null; });
+  ['#closeInvoicePaymentButton', '#cancelInvoicePaymentButton'].forEach(selector => {
+    qs(selector).addEventListener('click', () => qs('#invoicePaymentDialog').close());
   });
 
   qs('#sheetMonth').addEventListener('change', event => {
@@ -4188,9 +4266,9 @@ function bindEvents() {
       return;
     }
 
-    const payInstallmentButton = event.target.closest('[data-pay-installment]');
-    if (payInstallmentButton) {
-      payCreditInstallment(payInstallmentButton.dataset.payInstallment, payInstallmentButton);
+    const payInvoiceButton = event.target.closest('[data-pay-invoice]');
+    if (payInvoiceButton) {
+      openInvoicePayment(payInvoiceButton.dataset.payInvoice, payInvoiceButton.dataset.invoiceMonth);
       return;
     }
 

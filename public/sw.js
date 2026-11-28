@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lasttro-pwa-v9';
+const CACHE_NAME = 'lasttro-pwa-v10';
 const APP_SHELL = [
   '/',
   '/app',

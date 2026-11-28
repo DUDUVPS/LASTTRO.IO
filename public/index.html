@@ -633,6 +633,19 @@
     </form>
   </dialog>
 
+  <dialog id="invoicePaymentDialog">
+    <form id="invoicePaymentForm">
+      <div class="dialog-head"><h3>Pagar fatura</h3><button class="icon-button" id="closeInvoicePaymentButton" type="button" aria-label="Fechar"><i class="fa-solid fa-xmark"></i></button></div>
+      <div class="form-grid">
+        <p id="invoicePaymentSummary" class="transfer-note"></p>
+        <label>Conta para pagar<select id="invoicePaymentAccount" name="contaId" required></select></label>
+        <label>Valor do pagamento<input id="invoicePaymentAmount" name="valor" type="text" inputmode="decimal" placeholder="0,00" required></label>
+        <p class="transfer-note">O pagamento reduz o saldo da conta e o valor aberto da fatura. A compra já entrou nos gastos do mês em que foi feita.</p>
+      </div>
+      <div class="dialog-actions"><button class="ghost-button" id="cancelInvoicePaymentButton" type="button">Cancelar</button><button class="primary-button" id="saveInvoicePaymentButton" type="submit"><i class="fa-solid fa-check"></i><span>Pagar</span></button></div>
+    </form>
+  </dialog>
+
   <dialog id="budgetCategoryDialog">
     <form id="budgetCategoryForm">
       <div class="dialog-head"><h3>Adicionar categoria</h3><button class="icon-button" type="button" id="budgetCategoryClose" aria-label="Fechar"><i class="fa-solid fa-xmark"></i></button></div>

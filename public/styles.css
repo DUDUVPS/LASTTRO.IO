@@ -2029,7 +2029,7 @@ button { border: 0; cursor: pointer; }
   min-height: 420px;
   padding: 22px;
   display: grid;
-  grid-template-rows: auto 1fr 1fr auto;
+  grid-template-rows: auto auto auto auto;
   gap: 18px;
   overflow: hidden;
   color: var(--text);
@@ -2041,7 +2041,7 @@ button { border: 0; cursor: pointer; }
 }
 
 .bank-account-card.debit-only {
-  grid-template-rows: auto 1fr auto;
+  grid-template-rows: auto auto auto;
 }
 
 .bank-account-card.debit-only .credit {
@@ -2149,6 +2149,18 @@ button { border: 0; cursor: pointer; }
 }
 .credit-installment-pay:hover { border-color: var(--blue); }
 .credit-installment-pay:disabled { opacity: .5; cursor: wait; }
+.invoice-cycle { color: var(--muted); font-size: 12px; }
+.invoice-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
+.invoice-row > div { display: grid; gap: 3px; min-width: 0; flex: 1; }
+.invoice-row strong { color: var(--text); font-size: 13px; }
+.invoice-row small { color: var(--muted); font-size: 11px; }
+.invoice-row .credit-installment-pay { flex: none; }
+.invoice-breakdown { flex-basis: 100%; color: var(--muted); font-size: 12px; }
+.invoice-breakdown summary, .invoice-history summary { cursor: pointer; width: fit-content; }
+.invoice-breakdown > div { display: grid; gap: 7px; padding: 9px 0 2px; }
+.invoice-breakdown > div > div { display: flex; justify-content: space-between; gap: 10px; }
+.invoice-breakdown > div strong { white-space: nowrap; }
+.invoice-history { border-top: 1px solid var(--line); padding-top: 10px; color: var(--muted); font-size: 12px; }
 .account-installment-preview { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: rgba(74,158,255,.06); }
 
 .mobile-transaction-action { display: none; }
@@ -3785,6 +3797,8 @@ input:focus, select:focus, textarea:focus { border-color: rgba(74,158,255,.45); 
   .bank-card-section { min-height: 112px; padding: 16px; }
   .bank-card-value small { font-size: 28px; }
   .bank-card-value strong { font-size: 34px; }
+  .invoice-row { flex-wrap: wrap; }
+  .invoice-row > div { flex-basis: 100%; }
   .account-edit-grid,
   .account-edit-grid.three {
     grid-template-columns: 1fr;
@@ -3799,7 +3813,8 @@ input:focus, select:focus, textarea:focus { border-color: rgba(74,158,255,.45); 
   .movement-period { align-items: stretch; flex-direction: column-reverse; }
   .movement-period label { width: 100%; }
   .movement-period button { justify-content: center; }
-  #transferDialog .primary-button span { display: inline; }
+  #transferDialog .primary-button span,
+  #invoicePaymentDialog .primary-button span { display: inline; }
   .budget-header { align-items: stretch; }
   .budget-header-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; width: 100%; gap: 8px; }
   .budget-header-actions label { min-width: 0; }

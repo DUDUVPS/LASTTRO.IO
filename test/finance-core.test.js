@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { parseMoneyCents, validDate, recalculateAccountBalances } = require('../finance-core');
+const { parseMoneyCents, validDate, recalculateAccountBalances, invoiceMonthForPurchase, installmentCents, invoiceDueDate } = require('../finance-core');
 
 const tempRoot = fs.realpathSync(os.tmpdir());
 const testDataDir = fs.mkdtempSync(path.join(tempRoot, 'lasttro-finance-test-'));
@@ -46,6 +46,14 @@ test('valores em centavos e datas sao validados sem arredondamento', () => {
   assert.equal(parseMoneyCents('1,005'), null);
   assert.equal(validDate('2026-02-28'), true);
   assert.equal(validDate('2026-02-30'), false);
+});
+
+test('fechamento, vencimento e parcelas preservam os centavos', () => {
+  assert.equal(invoiceMonthForPurchase('2026-11-20', 20), '2026-11');
+  assert.equal(invoiceMonthForPurchase('2026-11-21', 20), '2026-12');
+  assert.equal(invoiceDueDate('2026-11', { fechamento: 20, vencimento: 5 }), '2026-12-05');
+  assert.equal(invoiceDueDate('2027-02', { fechamento: 20, vencimento: 31 }), '2027-02-28');
+  assert.deepEqual([0, 1, 2].map(index => installmentCents(10000, 3, index)), [3334, 3333, 3333]);
 });
 
 test('saldos antigos viram saldo inicial sem alterar o valor exibido', () => {
@@ -92,7 +100,7 @@ test('transferencia ajusta duas contas e nao vira receita ou despesa', async () 
   assert.equal(dashboard.contasCartoes.find(item => item.id === target.data.id).saldo, 5);
 });
 
-test('debito altera saldo; credito altera fatura sem reduzir saldo', async () => {
+test('debito altera saldo; credito entra na fatura sem reduzir saldo', async () => {
   const dashboard = (await request(tokenA, '/api/dashboard')).data;
   const account = dashboard.contasCartoes.find(item => item.nome === 'Origem');
   const card = await request(tokenA, '/api/contas-cartoes', 'POST', {
@@ -109,9 +117,82 @@ test('debito altera saldo; credito altera fatura sem reduzir saldo', async () =>
   assert.equal(credit.status, 201);
   const current = (await request(tokenA, '/api/dashboard')).data;
   assert.equal(current.contasCartoes.find(item => item.id === account.id).saldo, 87.67);
-  assert.equal(current.contasCartoes.find(item => item.id === card.data.id).usado, 7.45);
+  assert.equal(current.contasCartoes.find(item => item.id === card.data.id).usado, 0);
+  assert.equal(current.faturas.find(item => item.cardId === card.data.id).openCents, 745);
   assert.equal((await request(tokenA, `/api/contas-cartoes/${account.id}`, 'DELETE')).status, 409);
   assert.equal((await request(tokenA, `/api/contas-cartoes/${card.data.id}`, 'DELETE')).status, 409);
+});
+
+test('faturas mensais aceitam pagamento parcial sem duplicar despesa', async () => {
+  const account = (await request(tokenA, '/api/dashboard')).data.contasCartoes.find(item => item.nome === 'Origem');
+  const card = await request(tokenA, '/api/contas-cartoes', 'POST', {
+    tipo: 'cartao', nome: 'Cartao mensal', limite: '100,00', usado: '0,00', fechamento: 20, vencimento: 5
+  });
+  assert.equal(card.status, 201);
+  const purchase = await request(tokenA, '/api/transacoes', 'POST', {
+    tipo: 'saida', nome: 'Notebook', cat: 'Pessoal', val: '90,01', data: '2026-11-21',
+    formaPagamento: 'credito', cartaoId: card.data.id, parcelas: 3
+  });
+  assert.equal(purchase.status, 201);
+  assert.equal(purchase.data.invoiceStartMonth, '2026-12');
+  let dashboard = (await request(tokenA, '/api/dashboard')).data;
+  const invoices = dashboard.faturas.filter(item => item.cardId === card.data.id);
+  assert.deepEqual(invoices.map(item => [item.month, item.totalCents, item.dueDate]), [
+    ['2026-12', 3001, '2027-01-05'], ['2027-01', 3000, '2027-02-05'], ['2027-02', 3000, '2027-03-05']
+  ]);
+  assert.equal(dashboard.contasCartoes.find(item => item.id === card.data.id).usado, 0);
+  const spendingBefore = dashboard.resumo.gastos;
+  const balanceBefore = dashboard.contasCartoes.find(item => item.id === account.id).saldo;
+  assert.equal((await request(tokenA, '/api/faturas/pagar', 'POST', {
+    cardId: card.data.id, contaId: account.id, month: '2026-12', valor: '30,02'
+  })).status, 400);
+  const payment = await request(tokenA, '/api/faturas/pagar', 'POST', {
+    cardId: card.data.id, contaId: account.id, month: '2026-12', valor: '10,01'
+  });
+  assert.equal(payment.status, 201, JSON.stringify(payment.data));
+  dashboard = (await request(tokenA, '/api/dashboard')).data;
+  assert.equal(dashboard.faturas.find(item => item.cardId === card.data.id && item.month === '2026-12').openCents, 2000);
+  assert.equal(dashboard.contasCartoes.find(item => item.id === account.id).saldo, Number((balanceBefore - 10.01).toFixed(2)));
+  assert.equal(dashboard.resumo.gastos, spendingBefore);
+  assert.equal((await request(tokenA, `/api/transacoes/${purchase.data.id}`, 'DELETE')).status, 409);
+  assert.equal((await request(tokenA, `/api/transacoes/${purchase.data.id}`, 'PUT', { val: '1,00' })).status, 409);
+  assert.equal((await request(tokenA, `/api/transacoes/${payment.data.id}`, 'DELETE')).status, 204);
+  dashboard = (await request(tokenA, '/api/dashboard')).data;
+  assert.equal(dashboard.faturas.find(item => item.cardId === card.data.id && item.month === '2026-12').openCents, 3001);
+  assert.equal(dashboard.contasCartoes.find(item => item.id === account.id).saldo, balanceBefore);
+});
+
+test('limite, edicao e isolamento da fatura sao validados no servidor', async () => {
+  const ownerAccount = (await request(tokenA, '/api/dashboard')).data.contasCartoes.find(item => item.nome === 'Origem');
+  const foreignAccount = await request(tokenB, '/api/contas-cartoes', 'POST', { tipo: 'conta', nome: 'Conta B', saldo: '500,00' });
+  const card = await request(tokenA, '/api/contas-cartoes', 'POST', {
+    tipo: 'cartao', nome: 'Limite pequeno', limite: '30,00', fechamento: 20, vencimento: 5
+  });
+  const purchase = await request(tokenA, '/api/transacoes', 'POST', {
+    tipo: 'saida', nome: 'Teste do limite', cat: 'Outros', val: '29,99', data: '2026-11-18',
+    formaPagamento: 'credito', cartaoId: card.data.id
+  });
+  assert.equal(purchase.status, 201);
+  assert.equal((await request(tokenA, '/api/transacoes', 'POST', {
+    tipo: 'saida', nome: 'Acima', val: '0,02', data: '2026-11-18', formaPagamento: 'credito', cartaoId: card.data.id
+  })).status, 400);
+  assert.equal((await request(tokenA, `/api/transacoes/${purchase.data.id}`, 'PUT', { val: '30,01' })).status, 400);
+  let dashboard = (await request(tokenA, '/api/dashboard')).data;
+  assert.equal(dashboard.faturas.find(item => item.cardId === card.data.id).openCents, 2999);
+  assert.equal((await request(tokenA, '/api/faturas/pagar', 'POST', {
+    cardId: card.data.id, contaId: foreignAccount.data.id, month: '2026-11', valor: '1,00'
+  })).status, 400);
+  assert.equal((await request(tokenB, '/api/faturas/pagar', 'POST', {
+    cardId: card.data.id, contaId: foreignAccount.data.id, month: '2026-11', valor: '1,00'
+  })).status, 400);
+  assert.equal((await request(tokenA, `/api/transacoes/${purchase.data.id}`, 'PUT', { val: '20,00' })).status, 200);
+  dashboard = (await request(tokenA, '/api/dashboard')).data;
+  assert.equal(dashboard.faturas.find(item => item.cardId === card.data.id).openCents, 2000);
+  assert.equal((await request(tokenA, '/api/faturas/pagar', 'POST', {
+    cardId: card.data.id, contaId: ownerAccount.id, month: '2026-11', valor: '20,00'
+  })).status, 201);
+  dashboard = (await request(tokenA, '/api/dashboard')).data;
+  assert.equal(dashboard.faturas.find(item => item.cardId === card.data.id).openCents, 0);
 });
 
 test('edicao de saldo preserva o historico e outro usuario nao altera lancamentos', async () => {

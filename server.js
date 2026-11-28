@@ -5,7 +5,7 @@ const crypto = require('crypto');
 const querystring = require('querystring');
 const { execSync } = require('child_process');
 const packageInfo = require('./package.json');
-const { parseMoneyCents, centsToMoney, accountDeltaCents, recalculateAccountBalances, validateTransactionAccounts, applyTransactionAccountEffect } = require('./finance-core');
+const { parseMoneyCents, centsToMoney, accountDeltaCents, recalculateAccountBalances, validateTransactionAccounts, applyTransactionAccountEffect, invoiceMonthForPurchase, cardInvoices, cardCommitmentCents } = require('./finance-core');
 let webpush = null;
 
 try {
@@ -427,6 +427,7 @@ function normalizeTransaction(item) {
     formaPagamento,
     parcelas,
     parcelasPagas,
+    invoiceStartMonth: formaPagamento === 'credito' && /^\d{4}-(0[1-9]|1[0-2])$/.test(item.invoiceStartMonth || '') ? item.invoiceStartMonth : '',
     contaGrupoId: String(item.contaGrupoId || '').trim(),
     contaId: String(item.contaId || '').trim(),
     toAccountId: tipo === 'transferencia' ? String(item.toAccountId || '').trim() : '',
@@ -581,24 +582,17 @@ function normalizeAccountCard(item) {
     parceladoTotal,
     parcelas,
     parcelasPagas,
-    vencimento: parseDecimal(item.vencimento, 1)
+    vencimento: Math.min(31, Math.max(1, Math.trunc(parseDecimal(item.vencimento, 1)))),
+    fechamento: Math.min(28, Math.max(1, Math.trunc(item.fechamento == null
+      ? Math.max(1, Number(item.vencimento || 1) - 7)
+      : parseDecimal(item.fechamento, 1))))
   };
 }
 
-function currentInstallment(card) {
-  const total = moneyValue(card.parceladoTotal);
-  const count = Number(card.parcelas || 0);
-  const paid = Number(card.parcelasPagas || 0);
-  if (!total || !count || paid >= count) return 0;
-  return moneyValue(total * (paid + 1) / count - moneyValue(total * paid / count));
-}
-
-function transactionInstallment(transaction) {
-  const total = Math.abs(moneyValue(transaction.val));
-  const count = Number(transaction.parcelas || 1);
-  const paid = Math.min(count, Math.max(0, Number(transaction.parcelasPagas || 0)));
-  if (transaction.formaPagamento !== 'credito' || transaction.tipo !== 'saida' || count <= 1 || paid >= count) return 0;
-  return moneyValue(total * (paid + 1) / count - moneyValue(total * paid / count));
+function purchaseHasPaidInvoice(data, transaction) {
+  if (!transaction?.invoiceStartMonth) return false;
+  return cardInvoices(data, transaction.cartaoId)
+    .some(invoice => invoice.paidCents > 0 && invoice.items.some(item => item.transactionId === transaction.id));
 }
 
 function normalizeGoal(item) {
@@ -712,8 +706,7 @@ function buildResumo(db) {
     .reduce((s, r) => s + Number(r.totalDevolver || 0), 0);
   const cartoesTotal = db.contasCartoes
     .filter(c => c.tipo === 'cartao')
-    .reduce((s, c) => s + Number(c.usado || 0) + currentInstallment(c)
-      + db.transacoes.filter(t => t.cartaoId === c.id).reduce((total, t) => total + transactionInstallment(t), 0), 0);
+    .reduce((s, c) => s + centsToMoney(cardCommitmentCents(db, c)), 0);
   const contasSaldo = db.contasCartoes
     .filter(c => c.tipo === 'conta')
     .reduce((s, c) => s + Number(c.saldo || 0), 0);
@@ -1054,7 +1047,7 @@ async function handleApi(req, res, pathname) {
   }
 
   if (req.method === 'GET' && pathname === '/api/dashboard') {
-    return send(res, 200, { ...data, user: publicUser(currentUser || { email: userEmail }), resumo: buildResumo(data), version: APP_VERSION });
+    return send(res, 200, { ...data, faturas: data.contasCartoes.filter(item => item.tipo === 'cartao').flatMap(item => cardInvoices(data, item.id)), user: publicUser(currentUser || { email: userEmail }), resumo: buildResumo(data), version: APP_VERSION });
   }
 
   const budgetMonth = pathname.match(/^\/api\/orcamentos\/(\d{4}-(?:0[1-9]|1[0-2]))$/);
@@ -1088,10 +1081,47 @@ async function handleApi(req, res, pathname) {
     }
     const validationError = validateTransactionAccounts(data, created);
     if (validationError) return send(res, 400, { error: validationError });
+    if (created.formaPagamento === 'credito') {
+      if (!created.cartaoId) return send(res, 400, { error: 'Escolha um cartao para a compra.' });
+      const card = data.contasCartoes.find(item => item.id === created.cartaoId);
+      created.invoiceStartMonth = invoiceMonthForPurchase(created.data, card.fechamento);
+      data.transacoes.unshift(created);
+      const limitCents = parseMoneyCents(card.limite) ?? 0;
+      if (limitCents <= 0 || cardCommitmentCents(data, card) > limitCents) {
+        data.transacoes.shift();
+        return send(res, 400, { error: 'Limite insuficiente neste cartao.' });
+      }
+    } else {
+      data.transacoes.unshift(created);
+    }
     applyTransactionAccountEffect(data, created, 1);
-    data.transacoes.unshift(created);
     await writeDb(db);
     return send(res, 201, created);
+  }
+
+  if (req.method === 'POST' && pathname === '/api/faturas/pagar') {
+    const body = await readBody(req);
+    const card = data.contasCartoes.find(item => item.id === body.cardId && item.tipo === 'cartao');
+    const account = data.contasCartoes.find(item => item.id === body.contaId && item.tipo === 'conta');
+    const month = String(body.month || '');
+    const amountCents = parseMoneyCents(body.valor);
+    if (!card) return send(res, 400, { error: 'Cartao nao encontrado.' });
+    if (!account) return send(res, 400, { error: 'Conta para pagamento nao encontrada.' });
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return send(res, 400, { error: 'Mes da fatura invalido.' });
+    if (!Number.isSafeInteger(amountCents) || amountCents <= 0) return send(res, 400, { error: 'Valor do pagamento invalido.' });
+    const invoice = cardInvoices(data, card.id).find(item => item.month === month);
+    if (!invoice || invoice.openCents <= 0 || amountCents > invoice.openCents) return send(res, 400, { error: 'Valor maior que o saldo aberto da fatura.' });
+    if ((parseMoneyCents(account.saldo) ?? 0) < amountCents) return send(res, 400, { error: 'Saldo insuficiente na conta escolhida.' });
+    const payment = {
+      id: crypto.randomUUID(), tipo: 'pagamento_fatura', nome: `Fatura ${card.nome} ${month}`,
+      val: 0, amountCents, data: new Date().toISOString().slice(0, 10),
+      formaPagamento: 'transferencia', contaId: account.id, cartaoId: card.id,
+      invoiceMonth: month, icon: 'fa-file-invoice-dollar'
+    };
+    data.transacoes.unshift(payment);
+    applyTransactionAccountEffect(data, payment, 1);
+    await writeDb(db);
+    return send(res, 201, payment);
   }
 
   if (req.method === 'POST' && collection === 'metas') {
@@ -1182,10 +1212,12 @@ async function handleApi(req, res, pathname) {
     if (name === 'transacoes') {
       const index = data.transacoes.findIndex(item => item.id === id);
       if (index === -1) return send(res, 404, { error: 'Transacao nao encontrada' });
-      applyTransactionAccountEffect(data, data.transacoes[index], -1);
+      const previous = data.transacoes[index];
+      if (previous.tipo === 'pagamento_fatura') return send(res, 409, { error: 'Pagamento nao pode ser editado. Exclua e registre novamente.' });
+      if (purchaseHasPaidInvoice(data, previous)) return send(res, 409, { error: 'Esta compra ja tem fatura paga. Exclua o pagamento antes de editar.' });
       let updated;
       try {
-        const input = { ...data.transacoes[index], ...body, id };
+        const input = { ...previous, ...body, id };
         if (input.tipo === 'transferencia' && Object.hasOwn(body, 'val') && !Object.hasOwn(body, 'amountCents')) {
           delete input.amountCents;
         }
@@ -1193,9 +1225,25 @@ async function handleApi(req, res, pathname) {
       } catch (error) {
         return send(res, 400, { error: error.message });
       }
-      const validationError = validateTransactionAccounts(data, updated);
-      if (validationError) return send(res, 400, { error: validationError });
+      if (previous.invoiceStartMonth && updated.formaPagamento === 'credito') {
+        const card = data.contasCartoes.find(item => item.id === updated.cartaoId && item.tipo === 'cartao');
+        if (!card) return send(res, 400, { error: 'Cartao nao encontrado.' });
+        updated.invoiceStartMonth = invoiceMonthForPurchase(updated.data, card.fechamento);
+      } else if (!previous.invoiceStartMonth) {
+        updated.invoiceStartMonth = '';
+      }
+      applyTransactionAccountEffect(data, previous, -1);
       data.transacoes[index] = updated;
+      const validationError = validateTransactionAccounts(data, updated);
+      const card = updated.formaPagamento === 'credito'
+        ? data.contasCartoes.find(item => item.id === updated.cartaoId && item.tipo === 'cartao') : null;
+      const limitCents = card ? parseMoneyCents(card.limite) ?? 0 : 0;
+      const limitError = card && updated.invoiceStartMonth && (limitCents <= 0 || cardCommitmentCents(data, card) > limitCents);
+      if (validationError || limitError) {
+        data.transacoes[index] = previous;
+        applyTransactionAccountEffect(data, previous, 1);
+        return send(res, 400, { error: validationError || 'Limite insuficiente neste cartao.' });
+      }
       applyTransactionAccountEffect(data, data.transacoes[index], 1);
       await writeDb(db);
       return send(res, 200, data.transacoes[index]);
@@ -1259,6 +1307,7 @@ async function handleApi(req, res, pathname) {
     }
     if (name === 'transacoes') {
       const transaction = data.transacoes.find(item => item.id === id);
+      if (purchaseHasPaidInvoice(data, transaction)) return send(res, 409, { error: 'Esta compra ja tem fatura paga. Exclua o pagamento antes de apagar.' });
       applyTransactionAccountEffect(data, transaction, -1);
       data.transacoes = data.transacoes.filter(item => item.id !== id);
     }
