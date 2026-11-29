@@ -178,7 +178,7 @@ fun LasttroRoot(
 private fun LoginScreen(loading: Boolean, error: String?, onLogin: () -> Unit) {
     Box(Modifier.fillMaxSize().padding(28.dp), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(painterResource(R.mipmap.ic_launcher), contentDescription = null, tint = Color.Unspecified, modifier = Modifier.size(88.dp))
+            Icon(painterResource(R.mipmap.ic_maskable), contentDescription = null, tint = Color.Unspecified, modifier = Modifier.size(88.dp))
             Spacer(Modifier.height(22.dp))
             Text("LASTTRO", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
