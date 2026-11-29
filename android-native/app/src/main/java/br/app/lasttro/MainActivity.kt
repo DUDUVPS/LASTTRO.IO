@@ -64,7 +64,10 @@ class MainActivity : ComponentActivity() {
         else error = "Permissão do calendário não concedida."
     }
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) NativeAlerts.schedule(this)
+        if (granted) {
+            NativeAlerts.schedule(this)
+            MobilePush.register(this)
+        }
     }
     private val photoPicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) Thread {
@@ -93,6 +96,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = SessionStore(this)
+        MobilePush.ensureChannel(this)
         token = store.get("token")
         darkTheme = store.get("theme") != "light"
         setContent {
@@ -241,7 +245,6 @@ class MainActivity : ComponentActivity() {
                     calendarEvents = events
                     loading = false
                     error = null
-                    NativeAlerts.schedule(this)
                 }
             } catch (cause: Exception) {
                 runOnUiThread {
@@ -353,14 +356,16 @@ class MainActivity : ComponentActivity() {
 
     private fun logout() {
         val currentToken = token
+        val fid = store.get("fid")
         NativeAlerts.cancel(this)
         store.clear("token")
         store.clear("email")
+        store.clear("fid")
         dashboard = null
         token = null
         alerts = JSONArray()
         if (currentToken != null) Thread {
-            try { ApiClient.post("/api/logout", JSONObject(), currentToken) } catch (_: Exception) { }
+            try { ApiClient.post("/api/logout", JSONObject().put("fid", fid ?: ""), currentToken) } catch (_: Exception) { }
         }.start()
     }
 
@@ -370,18 +375,28 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestNotificationsOnce() {
-        if (Build.VERSION.SDK_INT < 33) { NativeAlerts.schedule(this); return }
+        if (Build.VERSION.SDK_INT < 33) {
+            NativeAlerts.schedule(this)
+            MobilePush.register(this)
+            return
+        }
         val preferences = getSharedPreferences("lasttro_permissions", MODE_PRIVATE)
         if (!preferences.getBoolean("askedNotifications", false)) {
             preferences.edit().putBoolean("askedNotifications", true).apply()
             requestNotifications()
-        } else NativeAlerts.schedule(this)
+        } else {
+            NativeAlerts.schedule(this)
+            MobilePush.register(this)
+        }
     }
 
     private fun requestNotifications() {
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else NativeAlerts.schedule(this)
+        } else {
+            NativeAlerts.schedule(this)
+            MobilePush.register(this)
+        }
     }
 
     private fun dismissAlert(id: String) {

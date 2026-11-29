@@ -31,5 +31,15 @@
             android:name=".NotificationJobService"
             android:permission="android.permission.BIND_JOB_SERVICE"
             android:exported="true" />
+        <service
+            android:name=".LasttroMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="lasttro_reminders" />
     </application>
 </manifest>

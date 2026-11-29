@@ -7,14 +7,8 @@ const { execSync } = require('child_process');
 const packageInfo = require('./package.json');
 const mobileAuth = require('./mobile-auth');
 const { selectScheduledAlert, trimPushHistory } = require('./push-schedule');
+const { createMessaging, sendToDevices } = require('./mobile-push');
 const { parseMoneyCents, centsToMoney, accountDeltaCents, recalculateAccountBalances, validateTransactionAccounts, applyTransactionAccountEffect, invoiceMonthForPurchase, cardInvoices, cardCommitmentCents } = require('./finance-core');
-let webpush = null;
-
-try {
-  webpush = require('web-push');
-} catch {
-  webpush = null;
-}
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
@@ -25,16 +19,9 @@ const DB_FILE = path.join(DATA_DIR, 'db.json');
 const DATABASE_URL = process.env.DATABASE_URL || process.env.MYSQL_URL || '';
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
 const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET || '';
-const VAPID_PUBLIC_KEY = process.env.VAPID_PUBLIC_KEY || '';
-const VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY || '';
-const VAPID_SUBJECT = process.env.VAPID_SUBJECT || 'mailto:contato@lasttro.app';
-const PUSH_ENABLED = Boolean(webpush && VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY);
+const messaging = createMessaging();
 const APP_COMMIT = (process.env.RAILWAY_GIT_COMMIT_SHA || process.env.RENDER_GIT_COMMIT || getGitCommit()).slice(0, 7) || 'local';
 const APP_VERSION = { version: packageInfo.version || '1.0.0', commit: APP_COMMIT };
-
-if (PUSH_ENABLED) {
-  webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
-}
 
 const initialData = {
   transacoes: [
@@ -94,7 +81,6 @@ const mimeTypes = {
   '.css': 'text/css; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
-  '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.png': 'image/png',
   '.ico': 'image/x-icon'
 };
@@ -255,7 +241,7 @@ function normalizeUser(user = {}) {
     avatar: typeof user.avatar === 'string' ? user.avatar : '',
     gmail: user.gmail && typeof user.gmail === 'object' ? user.gmail : null,
     calendar: user.calendar && typeof user.calendar === 'object' ? user.calendar : null,
-    pushSubscriptions: Array.isArray(user.pushSubscriptions) ? user.pushSubscriptions : [],
+    fcmDevices: Array.isArray(user.fcmDevices) ? user.fcmDevices.filter(item => typeof item?.fid === 'string') : [],
     lastPushSentAt: Number(user.lastPushSentAt || 0),
     lastPushTitle: String(user.lastPushTitle || ''),
     pushAlertHistory: user.pushAlertHistory && typeof user.pushAlertHistory === 'object' && !Array.isArray(user.pushAlertHistory)
@@ -326,45 +312,18 @@ function buildPushAlerts(data) {
     title: 'LASTTRO em dia', body: 'Tudo tranquilo por aqui. Continue alimentando seus dados.' }];
 }
 
-async function sendPushToUser(user, payload) {
-  if (!PUSH_ENABLED) return { sent: 0, failed: 0, removed: 0, configured: false };
-  const subscriptions = Array.isArray(user.pushSubscriptions) ? user.pushSubscriptions : [];
-  let sent = 0;
-  let failed = 0;
-  const keep = [];
-  const message = JSON.stringify({
-    title: payload.title || 'LASTTRO',
-    body: payload.body || 'Nova notificacao do LASTTRO.',
-    url: '/app',
-    tag: payload.tag || 'lasttro-push'
-  });
-
-  for (const subscription of subscriptions) {
-    try {
-      await webpush.sendNotification(subscription, message);
-      keep.push(subscription);
-      sent += 1;
-    } catch (error) {
-      failed += 1;
-      if (![404, 410].includes(Number(error.statusCode))) keep.push(subscription);
-    }
-  }
-
-  user.pushSubscriptions = keep;
-  return { sent, failed, removed: subscriptions.length - keep.length, configured: true };
-}
-
 async function runScheduledPush() {
-  if (!PUSH_ENABLED) return;
+  if (!messaging) return;
   const operation = mutationQueue.then(async () => {
     const db = await readDb();
     const now = new Date();
     let changed = false;
     for (const user of db.auth.users) {
-      if (!user.pushSubscriptions.length) continue;
+      if (!user.fcmDevices.length) continue;
       const selection = selectScheduledAlert(user, buildPushAlerts(getUserData(db, user.email)), now);
       if (!selection) continue;
-      const result = await sendPushToUser(user, { ...selection.alert, tag: selection.alert.id });
+      const result = await sendToDevices(user.fcmDevices, selection.alert, messaging);
+      user.fcmDevices = result.devices;
       if (result.sent > 0) {
         user.lastPushSentAt = now.getTime();
         user.lastPushTitle = selection.alert.title;
@@ -910,11 +869,11 @@ async function handleApi(req, res, pathname) {
     const user = db.auth.users.find(item => item.email === email);
     if (user) {
       const body = await readBody(req);
-      const endpoint = String(body.pushEndpoint || '');
-      if (endpoint) {
-        const before = user.pushSubscriptions.length;
-        user.pushSubscriptions = user.pushSubscriptions.filter(item => item.endpoint !== endpoint);
-        if (user.pushSubscriptions.length !== before) await writeDb(db);
+      const fid = String(body.fid || '');
+      if (fid) {
+        const before = user.fcmDevices.length;
+        user.fcmDevices = user.fcmDevices.filter(item => item.fid !== fid);
+        if (user.fcmDevices.length !== before) await writeDb(db);
       }
     }
     sessions.delete(getBearerToken(req));
@@ -1077,73 +1036,30 @@ async function handleApi(req, res, pathname) {
     return send(res, 200, { ok: true, data: db.accountsData[normalizeEmail(userEmail)], resumo: buildResumo(db.accountsData[normalizeEmail(userEmail)]) });
   }
 
-  if (req.method === 'GET' && pathname === '/api/push/public-key') {
-    return send(res, 200, {
-      enabled: PUSH_ENABLED,
-      publicKey: PUSH_ENABLED ? VAPID_PUBLIC_KEY : '',
-      configured: PUSH_ENABLED
-    });
-  }
-
-  if (req.method === 'POST' && pathname === '/api/push/subscribe') {
+  if (req.method === 'POST' && pathname === '/api/mobile/push/register') {
     if (!currentUser) return send(res, 404, { error: 'Usuario nao encontrado' });
-    const subscription = await readBody(req);
-    if (!subscription?.endpoint || !subscription?.keys?.p256dh || !subscription?.keys?.auth) {
-      return send(res, 400, { error: 'Assinatura de notificacao invalida' });
-    }
-    const subscriptions = Array.isArray(currentUser.pushSubscriptions) ? currentUser.pushSubscriptions : [];
-    currentUser.pushSubscriptions = [
-      subscription,
-      ...subscriptions.filter(item => item.endpoint !== subscription.endpoint)
-    ].slice(0, 8);
+    const { fid } = await readBody(req);
+    if (typeof fid !== 'string' || !/^[A-Za-z0-9:_-]{10,256}$/.test(fid)) return send(res, 400, { error: 'Identificador do aparelho invalido' });
+    currentUser.fcmDevices = [{ fid, registeredAt: Date.now() }, ...currentUser.fcmDevices.filter(item => item.fid !== fid)].slice(0, 8);
     for (const other of db.auth.users) {
       if (other.email === currentUser.email) continue;
-      other.pushSubscriptions = other.pushSubscriptions.filter(item => item.endpoint !== subscription.endpoint);
+      other.fcmDevices = other.fcmDevices.filter(item => item.fid !== fid);
     }
     await writeDb(db);
-    return send(res, 201, { ok: true, enabled: PUSH_ENABLED, count: currentUser.pushSubscriptions.length });
+    return send(res, 201, { ok: true, configured: Boolean(messaging), count: currentUser.fcmDevices.length });
   }
 
-  if (req.method === 'POST' && pathname === '/api/push/unsubscribe') {
+  if (req.method === 'POST' && pathname === '/api/mobile/push/unregister') {
     if (!currentUser) return send(res, 404, { error: 'Usuario nao encontrado' });
-    const { endpoint } = await readBody(req);
-    if (typeof endpoint !== 'string' || !endpoint) return send(res, 400, { error: 'Assinatura invalida' });
-    currentUser.pushSubscriptions = currentUser.pushSubscriptions.filter(item => item.endpoint !== endpoint);
+    const { fid } = await readBody(req);
+    if (typeof fid !== 'string' || !fid) return send(res, 400, { error: 'Identificador invalido' });
+    currentUser.fcmDevices = currentUser.fcmDevices.filter(item => item.fid !== fid);
     await writeDb(db);
     return send(res, 200, { ok: true });
   }
 
-  if (req.method === 'POST' && pathname === '/api/push/test') {
-    if (!currentUser) return send(res, 404, { error: 'Usuario nao encontrado' });
-    if (!PUSH_ENABLED) {
-      return send(res, 503, { error: 'Push real ainda nao configurado no servidor' });
-    }
-    const alert = buildPushAlerts(data)[0];
-    const result = await sendPushToUser(currentUser, alert);
-    await writeDb(db);
-    return send(res, 200, { ok: true, alert, ...result });
-  }
-
-  if (req.method === 'POST' && pathname === '/api/push/smart') {
-    if (!currentUser) return send(res, 404, { error: 'Usuario nao encontrado' });
-    if (!PUSH_ENABLED) {
-      return send(res, 503, { error: 'Push real ainda nao configurado no servidor' });
-    }
-    const body = await readBody(req);
-    const alert = buildPushAlerts(data)[0];
-    const interval = 2 * 60 * 60 * 1000;
-    const now = Date.now();
-    const alreadySent = currentUser.lastPushTitle === alert.title && now - Number(currentUser.lastPushSentAt || 0) < interval;
-    if (!body.force && alreadySent) {
-      return send(res, 200, { ok: true, skipped: true, alert, sent: 0 });
-    }
-    const result = await sendPushToUser(currentUser, alert);
-    if (result.sent > 0) {
-      currentUser.lastPushSentAt = now;
-      currentUser.lastPushTitle = alert.title;
-    }
-    await writeDb(db);
-    return send(res, 200, { ok: true, alert, ...result });
+  if (req.method === 'GET' && pathname === '/api/mobile/push/status') {
+    return send(res, 200, { configured: Boolean(messaging), registered: currentUser?.fcmDevices?.length || 0 });
   }
 
   if (req.method === 'GET' && pathname === '/api/dashboard') {
@@ -1514,6 +1430,9 @@ async function handleApi(req, res, pathname) {
 }
 
 async function serveStatic(req, res, pathname) {
+  if (['/sw.js', '/manifest.webmanifest', '/offline.html'].includes(pathname)) {
+    return send(res, 410, 'Recurso PWA desativado', 'text/plain; charset=utf-8');
+  }
   const pageRoutes = {
     '/servicos': '/servicos.html',
     '/funcionalidades': '/funcionalidades.html',

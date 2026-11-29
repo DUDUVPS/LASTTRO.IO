@@ -311,16 +311,8 @@ async function loginWithGoogle() {
 }
 
 async function logout() {
-  let pushEndpoint = '';
   try {
-    const registration = await navigator.serviceWorker?.getRegistration();
-    const subscription = await registration?.pushManager?.getSubscription();
-    pushEndpoint = subscription?.endpoint || '';
-  } catch (error) {
-    console.warn(error);
-  }
-  try {
-    await api('/api/logout', { method: 'POST', body: JSON.stringify({ pushEndpoint }) });
+    await api('/api/logout', { method: 'POST', body: '{}' });
   } catch (error) {
     console.warn(error);
   }

@@ -14,3 +14,5 @@ android-native/.gradle/
 android-native/build/
 android-native/app/build/
 android-native/local.properties
+android-native/app/google-services.json
+firebase-service-account*.json
