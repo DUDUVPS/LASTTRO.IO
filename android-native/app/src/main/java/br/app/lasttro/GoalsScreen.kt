@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.*
@@ -12,28 +13,46 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
+import java.text.NumberFormat
+import java.util.Locale
 
 @Composable
-fun GoalsScreen(data: JSONObject, onMutation: (String, String, JSONObject?) -> Unit) {
+fun GoalsScreen(data: JSONObject, valuesVisible: Boolean, onMutation: (String, String, JSONObject?) -> Unit) {
     var editing by remember { mutableStateOf<JSONObject?>(null) }
     var open by remember { mutableStateOf(false) }
     val goals = data.array("metas")
-    PageTitle("Metas") { IconButton(onClick = { editing = null; open = true }) { Icon(Icons.Default.Add, contentDescription = "Nova meta") } }
+    Spacer(Modifier.height(8.dp))
     if (goals.isEmpty()) EmptyState("Nenhuma meta cadastrada.")
     goals.forEach { goal ->
         val target = goal.optDouble("target")
         val current = goal.optDouble("atual")
-        TextButton(onClick = { editing = goal; open = true }, modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
-            InfoPanel {
-                Text(goal.optString("nome"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text("${goal.optString("tipo")} · ${goal.optString("deadline")}", color = Muted, style = MaterialTheme.typography.bodySmall)
+        val isMoney = goal.optString("tipo").let { it.isBlank() || it == "dinheiro" }
+        val unit = goal.optString("unidade").ifBlank { "unidades" }
+        val amount: (Double) -> String = { value -> if (isMoney) { if (valuesVisible) money(value) else "R$ ••••" }
+            else "${NumberFormat.getNumberInstance(Locale.forLanguageTag("pt-BR")).format(value)} $unit" }
+        val percent = if (target > 0) (current / target * 100).toInt().coerceIn(0, 100) else 0
+        InfoPanel(Modifier.clickable { editing = goal; open = true }) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(goal.optString("nome"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f), maxLines = 2)
+                    Text("$percent%", color = Accent, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                }
+                if (goal.optString("deadline").isNotBlank()) Text(goal.optString("deadline"), color = Muted, style = MaterialTheme.typography.bodySmall)
                 Spacer(Modifier.height(12.dp))
-                LinearProgressIndicator(progress = { if (target > 0) (current / target).toFloat().coerceIn(0f, 1f) else 0f }, modifier = Modifier.fillMaxWidth())
+                ProgressTrack(if (target > 0) (current / target).toFloat() else 0f)
                 Spacer(Modifier.height(6.dp))
-                Text(if (goal.optString("tipo") == "dinheiro") "${money(current)} / ${money(target)}" else "$current / $target ${goal.optString("unidade")}", color = Muted, style = MaterialTheme.typography.bodySmall)
-            }
+                Text("${amount(current)} de ${amount(target)}", color = Muted, style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(8.dp))
+                Text(if (current >= target && target > 0) "Meta concluída" else "Faltam ${amount((target - current).coerceAtLeast(0.0))}",
+                    color = if (current >= target && target > 0) Positive else MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.bodySmall)
         }
         Spacer(Modifier.height(10.dp))
+    }
+    OutlinedButton(onClick = { editing = null; open = true }, modifier = Modifier.fillMaxWidth().height(50.dp)) {
+        Icon(Icons.Default.Add, contentDescription = null)
+        Spacer(Modifier.width(8.dp))
+        Text("Nova meta")
     }
     if (open) GoalDialog(editing, onDismiss = { open = false }, onSave = { body ->
         onMutation(if (editing == null) "POST" else "PUT", if (editing == null) "/api/metas" else "/api/metas/${editing!!.optString("id")}", body)

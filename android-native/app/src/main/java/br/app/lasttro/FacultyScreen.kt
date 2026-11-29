@@ -19,25 +19,38 @@ fun FacultyScreen(data: JSONObject, onMutation: (String, String, JSONObject?) ->
     var tab by remember { mutableStateOf("Tarefas") }
     var editing by remember { mutableStateOf<JSONObject?>(null) }
     var open by remember { mutableStateOf(false) }
-    PageTitle("Faculdade") { IconButton(onClick = { editing = null; open = true }) { Icon(Icons.Default.Add, contentDescription = "Novo registro") } }
+    PageTitle("Tarefas e estudos") { IconButton(onClick = { editing = null; open = true }) { Icon(Icons.Default.Add, contentDescription = "Novo registro") } }
     SubTabs(listOf("Tarefas", "Estudos"), tab) { tab = it }
     if (tab == "Tarefas") {
         val tasks = works.filter { it.optString("tipo") != "Estudo" }
-        if (tasks.isEmpty()) EmptyState("Nenhuma tarefa cadastrada.")
-        listOf("ativo" to "Pendente", "andamento" to "Em andamento", "concluido" to "Concluído").forEach { (status, label) ->
-            PageTitle(label)
-            tasks.filter { it.optString("status") == status }.forEach { item ->
-                InfoPanel {
-                    Text(item.optString("nome"), fontWeight = FontWeight.SemiBold)
-                    Text("${item.optString("tipo")} · ${item.optString("disciplina")} · ${item.optString("inicio")}", color = Muted, style = MaterialTheme.typography.bodySmall)
-                    if (item.optString("anotacao").isNotBlank()) Text(item.optString("anotacao"), style = MaterialTheme.typography.bodySmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (status != "ativo") TextButton(onClick = { onMutation("PUT", "/api/trabalhos/${item.optString("id")}", JSONObject().put("status", if (status == "concluido") "andamento" else "ativo")) }) { Text("Voltar") }
-                        if (status != "concluido") TextButton(onClick = { onMutation("PUT", "/api/trabalhos/${item.optString("id")}", JSONObject().put("status", if (status == "ativo") "andamento" else "concluido")) }) { Text("Avançar") }
-                        TextButton(onClick = { editing = item; open = true }) { Text("Editar") }
+        val completed = tasks.count { it.optString("status") == "concluido" }
+        InfoPanel {
+            Text("TAREFAS", color = Muted, style = MaterialTheme.typography.labelMedium)
+            Spacer(Modifier.height(6.dp))
+            Text("$completed de ${tasks.size} concluídas", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(12.dp))
+            ProgressTrack(if (tasks.isNotEmpty()) completed.toFloat() / tasks.size else 0f)
+            Spacer(Modifier.height(8.dp))
+            if (tasks.isEmpty()) EmptyState("Nenhuma tarefa cadastrada.")
+            tasks.sortedWith(compareBy<JSONObject> { it.optString("status") == "concluido" }.thenBy { it.optString("inicio") }).forEach { item ->
+                val done = item.optString("status") == "concluido"
+                HorizontalDivider(color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.08f))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Checkbox(checked = done, onCheckedChange = { checked ->
+                        onMutation("PUT", "/api/trabalhos/${item.optString("id")}", JSONObject().put("status", if (checked) "concluido" else "ativo"))
+                    })
+                    Column(Modifier.weight(1f)) {
+                        Text(item.optString("nome"), fontWeight = FontWeight.SemiBold, maxLines = 2)
+                        Text("${item.optString("tipo")} · ${item.optString("disciplina")} · ${item.optString("inicio")}",
+                            color = Muted, style = MaterialTheme.typography.bodySmall, maxLines = 2)
                     }
+                    TextButton(onClick = { editing = item; open = true }) { Text("Editar") }
                 }
-                Spacer(Modifier.height(9.dp))
+                if (!done) Row(Modifier.padding(start = 48.dp)) {
+                    TextButton(onClick = {
+                        onMutation("PUT", "/api/trabalhos/${item.optString("id")}", JSONObject().put("status", if (item.optString("status") == "andamento") "ativo" else "andamento"))
+                    }) { Text(if (item.optString("status") == "andamento") "Em andamento · voltar" else "Iniciar andamento") }
+                }
             }
         }
     } else {

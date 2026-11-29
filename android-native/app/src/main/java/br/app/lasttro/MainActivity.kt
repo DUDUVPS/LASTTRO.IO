@@ -91,13 +91,13 @@ class MainActivity : ComponentActivity() {
         token = store.get("token")
         setContent {
             val colors = darkColorScheme(
-                primary = Color(0xFFA873FF),
-                secondary = Color(0xFF29D3B0),
+                primary = Color(0xFFAD52F5),
+                secondary = Color(0xFFF0B43C),
                 background = Color(0xFF101014),
-                surface = Color(0xFF1B1B22),
-                onPrimary = Color(0xFF101014),
-                onBackground = Color(0xFFF5F3F8),
-                onSurface = Color(0xFFF5F3F8)
+                surface = Color(0xFF1B1B20),
+                onPrimary = Color(0xFFFFFFFF),
+                onBackground = Color(0xFFF5F3FA),
+                onSurface = Color(0xFFF5F3FA)
             )
             MaterialTheme(colorScheme = colors) {
                 Surface(Modifier.fillMaxSize()) {
@@ -200,7 +200,7 @@ class MainActivity : ComponentActivity() {
                 val connected = calendarStatus.optBoolean("connected")
                 val month = selectedCalendarMonth
                 val events = if (connected) {
-                    try { ApiClient.get("/api/calendar/events?month=$month", currentToken).optJSONArray("events") ?: JSONArray() }
+                    try { fetchCalendarEvents(month, currentToken) }
                     catch (_: Exception) { JSONArray() }
                 } else JSONArray()
                 runOnUiThread {
@@ -268,7 +268,7 @@ class MainActivity : ComponentActivity() {
         if (!calendarConnected) return
         Thread {
             try {
-                val events = ApiClient.get("/api/calendar/events?month=$month", currentToken).optJSONArray("events") ?: JSONArray()
+                val events = fetchCalendarEvents(month, currentToken)
                 runOnUiThread { calendarEvents = events }
             } catch (cause: Exception) {
                 runOnUiThread { error = cause.message ?: "Falha ao carregar agenda." }
@@ -282,6 +282,17 @@ class MainActivity : ComponentActivity() {
         } else calendarPermission.launch(Manifest.permission.READ_CALENDAR)
     }
 
+    private fun fetchCalendarEvents(month: String, currentToken: String): JSONArray {
+        val events = JSONArray()
+        listOf(month, shiftMonth(month, 1)).forEach { key ->
+            try {
+                val page = ApiClient.get("/api/calendar/events?month=$key", currentToken).optJSONArray("events") ?: JSONArray()
+                for (index in 0 until page.length()) events.put(page.get(index))
+            } catch (_: Exception) { }
+        }
+        return events
+    }
+
     private fun loadDeviceCalendarMonth(month: String) {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) return
         Thread {
@@ -289,7 +300,7 @@ class MainActivity : ComponentActivity() {
                 val parts = month.split('-').map(String::toInt)
                 val start = Calendar.getInstance().apply { set(parts[0], parts[1] - 1, 1, 0, 0, 0); set(Calendar.MILLISECOND, 0) }
                 val end = start.clone() as Calendar
-                end.add(Calendar.MONTH, 1)
+                end.add(Calendar.MONTH, 2)
                 val uri = CalendarContract.Instances.CONTENT_URI.buildUpon().also {
                     android.content.ContentUris.appendId(it, start.timeInMillis)
                     android.content.ContentUris.appendId(it, end.timeInMillis)
