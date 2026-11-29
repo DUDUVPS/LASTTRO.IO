@@ -43,11 +43,62 @@ body::before {
 }
 
 a { color: inherit; text-decoration: none; }
+button { font: inherit; cursor: pointer; }
+
+.theme-toggle {
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--text);
+  background: var(--panel);
+}
+.theme-toggle:hover { border-color: var(--line-strong); }
 
 .site-shell {
   width: min(1180px, calc(100% - 32px));
   margin: 0 auto;
 }
+
+:root[data-theme="light"] {
+  --bg: #f5f7fb;
+  --bg-2: #e9eff8;
+  --panel: rgba(255,255,255,.88);
+  --panel-strong: rgba(240,247,255,.96);
+  --line: rgba(31,71,111,.16);
+  --line-strong: rgba(31,71,111,.28);
+  --text: #172339;
+  --muted: #4f617a;
+  --subtle: #5c6f87;
+  --cyan: #087c99;
+  --blue: #1b63bd;
+  --purple: #7835d0;
+  --violet: #6139cb;
+  --shadow: 0 24px 80px rgba(31,71,111,.14);
+  color-scheme: light;
+}
+:root[data-theme="light"] body {
+  background: linear-gradient(180deg, #f5f9ff, #edf3fb 55%, #f8faff);
+}
+:root[data-theme="light"] body::before { opacity: .25; }
+:root[data-theme="light"] .site-header { background: rgba(247,250,255,.93); }
+:root[data-theme="light"] .mock-window {
+  background: linear-gradient(145deg, rgba(255,255,255,.96), rgba(235,244,255,.88));
+}
+:root[data-theme="light"] .mock-grid article,
+:root[data-theme="light"] .secondary-link,
+:root[data-theme="light"] .ghost-link { background: rgba(255,255,255,.84); border-color: var(--line); }
+:root[data-theme="light"] .mock-topbar span,
+:root[data-theme="light"] .mock-line { background: rgba(31,71,111,.15); }
+:root[data-theme="light"] .service-card.featured {
+  background: linear-gradient(145deg, rgba(196,234,248,.55), rgba(233,216,255,.65)), var(--panel-strong);
+}
+:root[data-theme="light"] .primary-link,
+:root[data-theme="light"] .status.active,
+:root[data-theme="light"] .brand-mark { color: #fff; }
 
 .site-header {
   position: sticky;
@@ -767,8 +818,10 @@ a { color: inherit; text-decoration: none; }
     padding-inline: 12px;
   }
   .header-actions {
-    flex-direction: column;
+    flex-direction: row;
+    align-items: center;
   }
+  .header-actions .theme-toggle { flex: 0 0 40px; }
   .mock-window {
     padding: 12px;
     border-radius: 22px;

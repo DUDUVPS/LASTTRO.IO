@@ -18,7 +18,9 @@ VAPID_SUBJECT=mailto:seu_email@gmail.com
 ```
 
 O LASTTRO usa MySQL quando encontra `MYSQL_URL` ou `DATABASE_URL`. No Railway, use a referencia de variavel do servico MySQL.
-As notificacoes reais no celular usam as chaves `VAPID_*`. Gere uma vez com `npx web-push generate-vapid-keys` e salve no Railway.
+As notificacoes reais no celular usam as chaves `VAPID_*`. Gere uma vez com `npx web-push generate-vapid-keys` e salve no Railway. O servidor verifica avisos a cada 15 minutos, envia no horario de 08h a 22h (Brasilia) e evita repetir o mesmo aviso no mesmo dia. O servico web do Railway precisa permanecer ativo; instancias adormecidas nao executam o agendamento. Depois de mudar para `www.lasttro.app.br`, abra `/app` nesse dominio e ative as notificacoes novamente para criar uma assinatura do novo endereco.
+
+A pagina publica fica em `https://www.lasttro.app.br/` e o login/app em `https://www.lasttro.app.br/app`. No Google Cloud, autorize `https://www.lasttro.app.br/api/auth/google/callback` como URI de redirecionamento do cliente OAuth. Se o dominio sem `www` tambem for usado para login, autorize a URI equivalente dele.
 
 ### Google Agenda
 

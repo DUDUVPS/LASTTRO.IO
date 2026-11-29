@@ -6,6 +6,7 @@ const querystring = require('querystring');
 const { execSync } = require('child_process');
 const packageInfo = require('./package.json');
 const mobileAuth = require('./mobile-auth');
+const { selectScheduledAlert, trimPushHistory } = require('./push-schedule');
 const { parseMoneyCents, centsToMoney, accountDeltaCents, recalculateAccountBalances, validateTransactionAccounts, applyTransactionAccountEffect, invoiceMonthForPurchase, cardInvoices, cardCommitmentCents } = require('./finance-core');
 let webpush = null;
 
@@ -256,7 +257,9 @@ function normalizeUser(user = {}) {
     calendar: user.calendar && typeof user.calendar === 'object' ? user.calendar : null,
     pushSubscriptions: Array.isArray(user.pushSubscriptions) ? user.pushSubscriptions : [],
     lastPushSentAt: Number(user.lastPushSentAt || 0),
-    lastPushTitle: String(user.lastPushTitle || '')
+    lastPushTitle: String(user.lastPushTitle || ''),
+    pushAlertHistory: user.pushAlertHistory && typeof user.pushAlertHistory === 'object' && !Array.isArray(user.pushAlertHistory)
+      ? user.pushAlertHistory : {}
   };
 }
 
@@ -291,6 +294,11 @@ function buildPushAlerts(data) {
     if (task.tipo === 'Estudo' || task.status === 'concluido' || !task.inicio || task.inicio < today || task.inicio > nextWeek) continue;
     alerts.push({ id: `task-${task.id}-${task.inicio}`, title: 'Prazo da faculdade',
       body: `${task.nome} vence em ${task.inicio}.` });
+  }
+  for (const bill of data.casa || []) {
+    if (bill.tipo !== 'conta' || bill.status === 'feito' || !bill.vencimento || bill.vencimento > nextWeek) continue;
+    alerts.push({ id: `bill-${bill.id}-${bill.vencimento}`, title: bill.vencimento < today ? 'Boleto em atraso' : 'Boleto perto do vencimento',
+      body: `${bill.nome}: ${formatServerMoney(bill.valor)}${bill.vencimento < today ? ' venceu' : ' vence'} em ${bill.vencimento}.` });
   }
   for (const card of (data.contasCartoes || []).filter(item => item.tipo === 'cartao')) {
     for (const invoice of cardInvoices(data, card.id)) {
@@ -344,6 +352,31 @@ async function sendPushToUser(user, payload) {
 
   user.pushSubscriptions = keep;
   return { sent, failed, removed: subscriptions.length - keep.length, configured: true };
+}
+
+async function runScheduledPush() {
+  if (!PUSH_ENABLED) return;
+  const operation = mutationQueue.then(async () => {
+    const db = await readDb();
+    const now = new Date();
+    let changed = false;
+    for (const user of db.auth.users) {
+      if (!user.pushSubscriptions.length) continue;
+      const selection = selectScheduledAlert(user, buildPushAlerts(getUserData(db, user.email)), now);
+      if (!selection) continue;
+      const result = await sendPushToUser(user, { ...selection.alert, tag: selection.alert.id });
+      if (result.sent > 0) {
+        user.lastPushSentAt = now.getTime();
+        user.lastPushTitle = selection.alert.title;
+        user.pushAlertHistory = trimPushHistory({ ...user.pushAlertHistory, [selection.key]: now.getTime() }, now);
+        changed = true;
+      }
+      if (result.removed > 0) changed = true;
+    }
+    if (changed) await writeDb(db);
+  });
+  mutationQueue = operation.catch(error => console.error('Falha ao enviar push agendado:', error));
+  await operation;
 }
 
 function createSession(email) {
@@ -873,6 +906,17 @@ async function handleApi(req, res, pathname) {
   }
 
   if (req.method === 'POST' && pathname === '/api/logout') {
+    const email = getSessionUser(req);
+    const user = db.auth.users.find(item => item.email === email);
+    if (user) {
+      const body = await readBody(req);
+      const endpoint = String(body.pushEndpoint || '');
+      if (endpoint) {
+        const before = user.pushSubscriptions.length;
+        user.pushSubscriptions = user.pushSubscriptions.filter(item => item.endpoint !== endpoint);
+        if (user.pushSubscriptions.length !== before) await writeDb(db);
+      }
+    }
     sessions.delete(getBearerToken(req));
     return send(res, 204, '');
   }
@@ -1052,6 +1096,10 @@ async function handleApi(req, res, pathname) {
       subscription,
       ...subscriptions.filter(item => item.endpoint !== subscription.endpoint)
     ].slice(0, 8);
+    for (const other of db.auth.users) {
+      if (other.email === currentUser.email) continue;
+      other.pushSubscriptions = other.pushSubscriptions.filter(item => item.endpoint !== subscription.endpoint);
+    }
     await writeDb(db);
     return send(res, 201, { ok: true, enabled: PUSH_ENABLED, count: currentUser.pushSubscriptions.length });
   }
@@ -1501,6 +1549,9 @@ const server = http.createServer(async (req, res) => {
 if (require.main === module) {
   server.listen(PORT, HOST, () => {
     console.log(`LASTTRO rodando em http://localhost:${PORT}`);
+    const timer = setInterval(() => runScheduledPush().catch(() => {}), 15 * 60 * 1000);
+    timer.unref();
+    setTimeout(() => runScheduledPush().catch(() => {}), 30 * 1000).unref();
   });
 }
 

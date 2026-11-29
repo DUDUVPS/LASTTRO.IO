@@ -18,11 +18,13 @@
   <link rel="shortcut icon" href="/favicon.ico?v=4" type="image/x-icon">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/assets/app-icon-192.png">
+  <script src="/theme.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
   <section class="login-screen" id="loginScreen">
+    <button class="icon-button login-theme-toggle" data-theme-toggle type="button" aria-label="Ativar modo claro"><i class="fa-solid fa-sun"></i></button>
     <div class="login-panel">
       <div class="login-brand">
         <img src="/assets/logo-nome.png?v=4" alt="LASTTRO">
@@ -600,7 +602,13 @@
     </main>
   </div>
 
-  <button class="mobile-transaction-action" id="mobileTransactionAction" type="button" aria-label="Adicionar movimentação" title="Adicionar movimentação"><i class="fa-solid fa-plus"></i></button>
+  <nav class="mobile-bottom-nav" aria-label="Navegação rápida">
+    <button type="button" data-mobile-nav="overview"><i class="fa-solid fa-house"></i><span>Início</span></button>
+    <button type="button" data-mobile-nav="movements"><i class="fa-solid fa-list"></i><span>Lançamentos</span></button>
+    <button type="button" class="mobile-nav-new" data-mobile-nav="new" aria-label="Nova movimentação"><i class="fa-solid fa-plus"></i><span>Novo</span></button>
+    <button type="button" data-mobile-nav="sheet"><i class="fa-solid fa-chart-pie"></i><span>Orçamento</span></button>
+    <button type="button" data-mobile-nav="more" aria-label="Mais opções"><i class="fa-solid fa-ellipsis"></i><span>Mais</span></button>
+  </nav>
   <div class="overlay" id="overlay"></div>
   <div class="notification-popout" id="notificationPopout"></div>
   <div class="toast-stack" id="toastStack"></div>
@@ -676,6 +684,10 @@
         <button class="ghost-button profile-remove" id="removeProfilePhotoButton" type="button"><i class="fa-solid fa-trash"></i><span>Remover foto</span></button>
       </div>
       <div class="settings-list">
+        <button class="settings-row" data-theme-toggle type="button" aria-label="Ativar modo claro">
+          <i class="fa-solid fa-sun"></i>
+          <span><strong>Aparência</strong><small data-theme-label>Modo escuro</small></span>
+        </button>
         <div class="settings-row version-row">
           <i class="fa-solid fa-code-commit"></i>
           <span><strong>Versão do site</strong><small id="settingsVersion">v1.0.0</small></span>

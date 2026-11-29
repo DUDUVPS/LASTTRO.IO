@@ -96,7 +96,6 @@ const pantryEssentialGroups = [
   }
 ];
 const pantryEssentials = pantryEssentialGroups.flatMap(group => group.items);
-const NOTIFICATION_INTERVAL_MS = 2 * 60 * 60 * 1000;
 const money = new Intl.NumberFormat('pt-BR', {
   style: 'currency',
   currency: 'BRL',
@@ -290,6 +289,9 @@ function showApp() {
   qs('#loginScreen').classList.add('hidden');
   qs('#appShell').classList.remove('locked');
   setAuthMessage('');
+  if (localStorage.getItem('lasttroNotificationsEnabled') === 'true' && window.Notification?.permission === 'granted') {
+    subscribePushNotifications().catch(error => console.warn('Nao foi possivel renovar o push:', error));
+  }
 }
 
 function setAuthMessage(message, type = 'error') {
@@ -312,8 +314,16 @@ async function loginWithGoogle() {
 }
 
 async function logout() {
+  let pushEndpoint = '';
   try {
-    await api('/api/logout', { method: 'POST' });
+    const registration = await navigator.serviceWorker?.getRegistration();
+    const subscription = await registration?.pushManager?.getSubscription();
+    pushEndpoint = subscription?.endpoint || '';
+  } catch (error) {
+    console.warn(error);
+  }
+  try {
+    await api('/api/logout', { method: 'POST', body: JSON.stringify({ pushEndpoint }) });
   } catch (error) {
     console.warn(error);
   }
@@ -490,6 +500,7 @@ function renderAll() {
   renderEmail();
   renderSmartSuggestions();
   markPrivateValues();
+  syncMobileNav();
 }
 
 function markPrivateValues() {
@@ -1130,7 +1141,7 @@ function renderSmartSuggestions() {
   const visibleSuggestions = suggestions.filter(item => !dismissed.has(notificationId(item)));
   const panel = qs('#smartPanel');
   const notificationAction = browserNotificationsSupported()
-    ? `<button class="pill-button" type="button" data-enable-browser-notifications><i class="fa-regular fa-bell"></i><span>${Notification.permission === 'granted' ? 'Notificacoes ativas' : 'Ativar no celular'}</span></button>`
+    ? `<button class="pill-button" type="button" data-enable-browser-notifications><i class="fa-regular fa-bell"></i><span>${Notification.permission === 'granted' && localStorage.getItem('lasttroNotificationsEnabled') === 'true' ? 'Notificacoes ativas' : 'Ativar no celular'}</span></button>`
     : '<small>Notificacoes do sistema indisponiveis neste navegador.</small>';
   if (panel) {
     const first = visibleSuggestions[0] || suggestions[0];
@@ -1163,7 +1174,6 @@ function renderSmartSuggestions() {
       <div class="notification-actions">${notificationAction}</div>
     `;
   }
-  maybeNotifySmartSuggestion(visibleSuggestions);
   markPrivateValues();
 }
 
@@ -1222,21 +1232,6 @@ function urlBase64ToUint8Array(base64String) {
   return Uint8Array.from([...rawData].map(char => char.charCodeAt(0)));
 }
 
-async function sendBrowserNotification(title, body) {
-  const options = {
-    body,
-    icon: '/assets/app-icon-192.png',
-    badge: '/assets/favicon-32.png',
-    tag: 'lasttro-smart',
-    data: { url: '/app' }
-  };
-  if ('serviceWorker' in navigator) {
-    const registration = await navigator.serviceWorker.ready;
-    if (registration?.showNotification) return registration.showNotification(title, options);
-  }
-  return new Notification(title, options);
-}
-
 async function subscribePushNotifications() {
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
     return { subscribed: false, reason: 'Push indisponivel neste navegador.' };
@@ -1272,44 +1267,15 @@ async function enableBrowserNotifications() {
     renderSmartSuggestions();
     return;
   }
-  localStorage.setItem('lasttroNotificationsEnabled', 'true');
-  const first = buildSmartSuggestions()[0] || { title: 'LASTTRO', text: 'Notificacoes ativadas.' };
-  localStorage.setItem(notificationStorageKey('lasttroLastSmartNotificationKey'), notificationId(first));
-  localStorage.setItem(notificationStorageKey('lasttroLastSmartNotificationAt'), String(Date.now()));
   const push = await subscribePushNotifications().catch(error => ({ subscribed: false, reason: safeApiError(error.message) || error.message }));
   if (push.subscribed) {
-    await api('/api/push/smart', { method: 'POST', body: JSON.stringify({ force: true }) }).catch(() => sendBrowserNotification(first.title, first.text));
-    showToast('Notificacoes ativas', 'Seu celular ficou inscrito para receber avisos do LASTTRO.');
+    localStorage.setItem('lasttroNotificationsEnabled', 'true');
+    showToast('Notificacoes ativas', 'Os avisos chegarao mesmo com o app fechado.');
   } else {
-    await sendBrowserNotification(first.title, first.text);
-    showToast('Notificacao local ativa', push.reason || 'Para receber avisos reais, instale o app e configure o servidor.');
+    localStorage.removeItem('lasttroNotificationsEnabled');
+    showToast('Push indisponivel', push.reason || 'Nao foi possivel inscrever este aparelho.');
   }
   renderSmartSuggestions();
-}
-
-function maybeNotifySmartSuggestion(suggestions) {
-  if (!browserNotificationsSupported()) return;
-  if (Notification.permission !== 'granted') return;
-  if (localStorage.getItem('lasttroNotificationsEnabled') !== 'true') return;
-  const first = suggestions[0];
-  if (!first) return;
-  const key = notificationId(first);
-  const lastKey = localStorage.getItem(notificationStorageKey('lasttroLastSmartNotificationKey'));
-  const lastAt = Number(localStorage.getItem(notificationStorageKey('lasttroLastSmartNotificationAt')) || 0);
-  if (lastKey === key && Date.now() - lastAt < NOTIFICATION_INTERVAL_MS) return;
-  localStorage.setItem(notificationStorageKey('lasttroLastSmartNotificationKey'), key);
-  localStorage.setItem(notificationStorageKey('lasttroLastSmartNotificationAt'), String(Date.now()));
-  api('/api/push/smart', { method: 'POST', body: JSON.stringify({ force: false }) })
-    .then(result => {
-      if (result.skipped) return null;
-      if (!result.sent) return sendBrowserNotification(first.title, first.text);
-      return null;
-    })
-    .catch(() => sendBrowserNotification(first.title, first.text))
-    .catch(() => {
-      localStorage.removeItem(notificationStorageKey('lasttroLastSmartNotificationKey'));
-      localStorage.removeItem(notificationStorageKey('lasttroLastSmartNotificationAt'));
-    });
 }
 
 function renderMonthlyStatements() {
@@ -3002,6 +2968,7 @@ function setPage(page, options = {}) {
   qs('#pageTitle').textContent = pages[page].title;
   qs('#pageSubtitle').textContent = page === 'overview' ? currentMonthTitle() : pages[page].subtitle;
   if (closeSidebar) closeMobileSidebar();
+  syncMobileNav();
 }
 
 function setFinanceTab(tabName) {
@@ -3009,6 +2976,19 @@ function setFinanceTab(tabName) {
   qsa('.finance-tab').forEach(button => button.classList.toggle('active', button.dataset.financeTab === tabName));
   qsa('.finance-panel').forEach(panel => panel.classList.toggle('active', panel.id === `finance-tab-${tabName}`));
   renderFinancePrimaryAction();
+  syncMobileNav();
+}
+
+function syncMobileNav() {
+  const active = state.page === 'overview' ? 'overview'
+    : state.page === 'finance' && ['movements', 'sheet'].includes(state.financeTab) ? state.financeTab
+      : 'more';
+  qsa('[data-mobile-nav]').forEach(button => {
+    const selected = button.dataset.mobileNav === active;
+    button.classList.toggle('active', selected);
+    if (selected) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  });
 }
 
 function setWorkTab(tabName) {
@@ -3974,11 +3954,18 @@ function bindEvents() {
   qs('#accountButton')?.addEventListener('click', openSettings);
   qs('#closeSettingsButton')?.addEventListener('click', closeSettings);
   qs('#settingsLogoutButton')?.addEventListener('click', logoutFromSettings);
-  qs('#mobileTransactionAction')?.addEventListener('click', () => {
+  qsa('[data-mobile-nav]').forEach(button => button.addEventListener('click', () => {
+    const target = button.dataset.mobileNav;
+    if (target === 'more') {
+      qs('#sidebar').classList.add('mobile-open');
+      qs('#overlay').classList.add('show');
+      return;
+    }
+    if (target === 'overview') return setPage('overview');
     setPage('finance');
-    setFinanceTab('movements');
-    openModal('transaction');
-  });
+    setFinanceTab(target === 'sheet' ? 'sheet' : 'movements');
+    if (target === 'new') openModal('transaction');
+  }));
   qs('#profilePhotoInput')?.addEventListener('change', changeProfilePhoto);
   qs('#removeProfilePhotoButton')?.addEventListener('click', removeProfilePhoto);
   qs('#exportBackupButton')?.addEventListener('click', exportBackup);
