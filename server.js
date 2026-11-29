@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const querystring = require('querystring');
 const { execSync } = require('child_process');
 const packageInfo = require('./package.json');
+const mobileAuth = require('./mobile-auth');
 const { parseMoneyCents, centsToMoney, accountDeltaCents, recalculateAccountBalances, validateTransactionAccounts, applyTransactionAccountEffect, invoiceMonthForPurchase, cardInvoices, cardCommitmentCents } = require('./finance-core');
 let webpush = null;
 
@@ -283,20 +284,38 @@ function formatServerMoney(value) {
 function buildPushAlerts(data) {
   const resumo = buildResumo(data);
   const alerts = [];
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  const nextWeek = new Date(Date.parse(`${today}T00:00:00Z`) + 7 * 86400000).toISOString().slice(0, 10);
+
+  for (const task of data.trabalhos || []) {
+    if (task.tipo === 'Estudo' || task.status === 'concluido' || !task.inicio || task.inicio < today || task.inicio > nextWeek) continue;
+    alerts.push({ id: `task-${task.id}-${task.inicio}`, title: 'Prazo da faculdade',
+      body: `${task.nome} vence em ${task.inicio}.` });
+  }
+  for (const card of (data.contasCartoes || []).filter(item => item.tipo === 'cartao')) {
+    for (const invoice of cardInvoices(data, card.id)) {
+      if (invoice.openCents <= 0 || invoice.dueDate < today || invoice.dueDate > nextWeek) continue;
+      alerts.push({ id: `invoice-${card.id}-${invoice.month}`, title: 'Fatura perto do vencimento',
+        body: `${card.nome}: ${formatServerMoney(invoice.openCents / 100)} ate ${invoice.dueDate}.` });
+    }
+  }
 
   if (Number(resumo.gastos || 0) > Number(resumo.entradas || 0)) {
     alerts.push({
+      id: `finance-spend-${today.slice(0, 7)}`,
       title: 'Gastos acima das entradas',
       body: `Saidas do mes em ${formatServerMoney(resumo.gastos)}. Vale revisar antes de comprar mais.`
     });
   } else if (Number(resumo.saldo || 0) > 0) {
     alerts.push({
+      id: `finance-save-${today.slice(0, 7)}`,
       title: 'Que tal investir hoje?',
       body: `Voce tem ${formatServerMoney(resumo.saldo)} de saldo. Uma parte pequena ja ajuda seu patrimonio.`
     });
   }
 
-  return alerts.length ? alerts : [{ title: 'LASTTRO em dia', body: 'Tudo tranquilo por aqui. Continue alimentando seus dados.' }];
+  return alerts.length ? alerts.slice(0, 8) : [{ id: `general-${today.slice(0, 7)}`,
+    title: 'LASTTRO em dia', body: 'Tudo tranquilo por aqui. Continue alimentando seus dados.' }];
 }
 
 async function sendPushToUser(user, payload) {
@@ -761,7 +780,11 @@ async function handleApi(req, res, pathname) {
     if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) {
       return send(res, 500, { error: 'Google OAuth nao configurado no servidor' });
     }
-    const state = createOauthState();
+    const requestUrl = new URL(req.url, getBaseUrl(req));
+    const mobile = requestUrl.searchParams.get('mobile') === '1';
+    const challenge = requestUrl.searchParams.get('challenge');
+    if (mobile && !mobileAuth.validChallenge(challenge)) return send(res, 400, { error: 'Desafio de login invalido.' });
+    const state = createOauthState(mobile ? { mode: 'mobile', challenge } : {});
     const redirectUri = `${getBaseUrl(req)}/api/auth/google/callback`;
     const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
     url.searchParams.set('client_id', GOOGLE_CLIENT_ID);
@@ -808,6 +831,10 @@ async function handleApi(req, res, pathname) {
         scope: tokenPayload.scope || ''
       };
       await writeDb(db);
+      if (stateData.native && service === 'calendar') {
+        res.writeHead(302, { Location: 'lasttro://auth?calendar=connected', 'Cache-Control': 'no-store' });
+        return res.end();
+      }
       return sendHtml(res, 200, `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Google conectado</title></head><body><script>location.replace("/app?${service}=connected")</script></body></html>`);
     }
 
@@ -822,8 +849,23 @@ async function handleApi(req, res, pathname) {
       await writeDb(db);
     }
 
+    if (stateData.mode === 'mobile') {
+      const oneTimeCode = mobileAuth.issueCode(user.email, stateData.challenge);
+      res.writeHead(302, { Location: `lasttro://auth?code=${oneTimeCode}`, 'Cache-Control': 'no-store' });
+      return res.end();
+    }
+
     const token = createSession(user.email);
     return sendHtml(res, 200, googleCallbackHtml({ token, user: publicUser(user) }));
+  }
+
+  if (req.method === 'POST' && pathname === '/api/auth/mobile/exchange') {
+    const body = await readBody(req);
+    const email = mobileAuth.exchangeCode(body.code, body.verifier);
+    if (!email) return send(res, 401, { error: 'Login expirado ou invalido.' });
+    const user = db.auth.users.find(item => item.email === email);
+    if (!user) return send(res, 404, { error: 'Usuario nao encontrado.' });
+    return send(res, 200, { token: createSession(email), user: publicUser(user) });
   }
 
   if (req.method === 'POST' && pathname === '/api/google-login') {
@@ -858,7 +900,8 @@ async function handleApi(req, res, pathname) {
   if (req.method === 'GET' && pathname === '/api/auth/calendar-url') {
     if (!isAuthenticated(req)) return send(res, 401, { error: 'Login necessario' });
     if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) return send(res, 500, { error: 'Google OAuth nao configurado no servidor' });
-    const state = createOauthState({ mode: 'calendar', email: getSessionUser(req) });
+    const requestUrl = new URL(req.url, getBaseUrl(req));
+    const state = createOauthState({ mode: 'calendar', email: getSessionUser(req), native: requestUrl.searchParams.get('mobile') === '1' });
     const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
     url.searchParams.set('client_id', GOOGLE_CLIENT_ID);
     url.searchParams.set('redirect_uri', `${getBaseUrl(req)}/api/auth/google/callback`);
@@ -1050,6 +1093,10 @@ async function handleApi(req, res, pathname) {
     return send(res, 200, { ...data, faturas: data.contasCartoes.filter(item => item.tipo === 'cartao').flatMap(item => cardInvoices(data, item.id)), user: publicUser(currentUser || { email: userEmail }), resumo: buildResumo(data), version: APP_VERSION });
   }
 
+  if (req.method === 'GET' && pathname === '/api/mobile/alerts') {
+    return send(res, 200, { alerts: buildPushAlerts(data) });
+  }
+
   const budgetMonth = pathname.match(/^\/api\/orcamentos\/(\d{4}-(?:0[1-9]|1[0-2]))$/);
   if (budgetMonth && req.method === 'PUT') {
     const body = await readBody(req);
@@ -1070,6 +1117,84 @@ async function handleApi(req, res, pathname) {
 
   if (req.method === 'GET' && collection === 'investimentos') {
     return send(res, 200, data.investimentosCarteira);
+  }
+
+  if (req.method === 'POST' && pathname === '/api/bancos') {
+    const body = await readBody(req);
+    const nome = String(body.nome || '').trim();
+    const saldo = parseMoneyCents(body.saldo);
+    const limite = parseMoneyCents(body.limite ?? 0);
+    const usado = parseMoneyCents(body.usado ?? 0);
+    const parcelado = parseMoneyCents(body.parceladoTotal ?? 0);
+    const parcelas = Number(body.parcelas ?? 0);
+    const parcelasPagas = Number(body.parcelasPagas ?? 0);
+    const creditoAtivo = body.creditoAtivo === true;
+    if (!nome || nome.length > 80) return send(res, 400, { error: 'Informe o nome do banco.' });
+    if (saldo === null || saldo < 0) return send(res, 400, { error: 'Saldo invalido.' });
+    if (creditoAtivo && (limite === null || limite <= 0 || usado === null || usado < 0 || parcelado === null || parcelado < 0 ||
+      !Number.isSafeInteger(parcelas) || !Number.isSafeInteger(parcelasPagas) ||
+      (parcelado > 0 && (parcelas < 1 || parcelas > 120 || parcelasPagas < 0 || parcelasPagas > parcelas)))) {
+      return send(res, 400, { error: 'Limite ou fatura invalida.' });
+    }
+    const groupId = crypto.randomUUID();
+    const bandeira = String(body.identificacao || 'Conta corrente').trim();
+    const account = normalizeAccountCard({ id: crypto.randomUUID(), groupId, nome, tipo: 'conta', bandeira, saldo: centsToMoney(saldo) });
+    const result = [account];
+    if (creditoAtivo) {
+      result.push(normalizeAccountCard({ id: crypto.randomUUID(), groupId, nome, tipo: 'cartao', bandeira,
+        limite: centsToMoney(limite), usado: centsToMoney(usado), parceladoTotal: centsToMoney(parcelado),
+        parcelas, parcelasPagas, vencimento: body.vencimento, fechamento: body.fechamento }));
+      if (cardCommitmentCents(data, result[1]) > limite) return send(res, 400, { error: 'Limite menor que o credito comprometido.' });
+    }
+    data.contasCartoes.unshift(...result);
+    await writeDb(db);
+    return send(res, 201, { groupId, contas: result });
+  }
+
+  const bankGroup = pathname.match(/^\/api\/bancos\/([^/]+)$/);
+  if (bankGroup && req.method === 'PUT') {
+    const group = data.contasCartoes.filter(item => item.groupId === bankGroup[1]);
+    const account = group.find(item => item.tipo === 'conta');
+    const card = group.find(item => item.tipo === 'cartao');
+    if (!account) return send(res, 404, { error: 'Banco nao encontrado.' });
+    const body = await readBody(req);
+    const nome = String(body.nome || '').trim();
+    const saldo = parseMoneyCents(body.saldo);
+    const creditoAtivo = body.creditoAtivo === true;
+    const limite = parseMoneyCents(body.limite ?? 0);
+    const usado = parseMoneyCents(body.usado ?? 0);
+    const parcelado = parseMoneyCents(body.parceladoTotal ?? 0);
+    const parcelas = Number(body.parcelas ?? 0);
+    const parcelasPagas = Number(body.parcelasPagas ?? 0);
+    if (!nome || nome.length > 80 || saldo === null || saldo < 0) {
+      return send(res, 400, { error: 'Nome ou saldo invalido.' });
+    }
+    if (creditoAtivo && (limite === null || limite <= 0 || usado === null || usado < 0 || parcelado === null || parcelado < 0 ||
+      !Number.isSafeInteger(parcelas) || !Number.isSafeInteger(parcelasPagas) ||
+      (parcelado > 0 && (parcelas < 1 || parcelas > 120 || parcelasPagas < 0 || parcelasPagas > parcelas)))) {
+      return send(res, 400, { error: 'Limite ou fatura invalida.' });
+    }
+    if (card && !creditoAtivo && (data.transacoes.some(item => item.cartaoId === card.id) ||
+      (parseMoneyCents(card.usado) ?? 0) > 0 || cardCommitmentCents(data, card) > 0)) {
+      return send(res, 409, { error: 'Quite a fatura e preserve as compras antes de desativar o credito.' });
+    }
+    const bandeira = String(body.identificacao || 'Conta corrente').trim();
+    const updatedAccount = normalizeAccountCard({ ...account, nome, bandeira,
+      saldo: centsToMoney(saldo), initialBalanceCents: saldo - accountDeltaCents(data.transacoes, account.id) });
+    let updatedCard;
+    if (creditoAtivo) {
+      updatedCard = normalizeAccountCard({ ...(card || {}), id: card?.id || crypto.randomUUID(), groupId: bankGroup[1],
+        nome, tipo: 'cartao', bandeira, limite: centsToMoney(limite), usado: centsToMoney(usado),
+        parceladoTotal: centsToMoney(parcelado), parcelas, parcelasPagas,
+        vencimento: body.vencimento, fechamento: body.fechamento });
+      if (cardCommitmentCents(data, updatedCard) > limite) {
+        return send(res, 400, { error: 'Limite menor que o credito ja comprometido.' });
+      }
+    }
+    data.contasCartoes = data.contasCartoes.filter(item => item.id !== account.id && item.id !== card?.id);
+    data.contasCartoes.unshift(updatedAccount, ...(updatedCard ? [updatedCard] : []));
+    await writeDb(db);
+    return send(res, 200, { groupId: bankGroup[1], contas: [updatedAccount, ...(updatedCard ? [updatedCard] : [])] });
   }
 
   if (req.method === 'POST' && collection === 'transacoes') {
@@ -1168,26 +1293,29 @@ async function handleApi(req, res, pathname) {
 
   if (req.method === 'POST' && pathname === '/api/banco/depositar') {
     const body = await readBody(req);
-    const valor = Math.max(0, moneyValue(body.valor));
-    data.banco.saldo = moneyValue(data.banco.saldo + valor);
+    const amountCents = parseMoneyCents(body.valor);
+    if (!Number.isSafeInteger(amountCents) || amountCents <= 0) return send(res, 400, { error: 'Valor invalido' });
+    data.banco.saldo = centsToMoney((parseMoneyCents(data.banco.saldo) ?? 0) + amountCents);
     await writeDb(db);
     return send(res, 201, data.banco);
   }
 
   if (req.method === 'POST' && pathname === '/api/banco/retirar') {
     const body = await readBody(req);
-    const valor = Math.max(0, moneyValue(body.valor));
-    if (valor <= 0) return send(res, 400, { error: 'Valor invalido' });
-    if (valor > data.banco.saldo) return send(res, 400, { error: 'Saldo insuficiente no Lastro Bank' });
+    const amountCents = parseMoneyCents(body.valor);
+    if (!Number.isSafeInteger(amountCents) || amountCents <= 0) return send(res, 400, { error: 'Valor invalido' });
+    const balanceCents = parseMoneyCents(data.banco.saldo) ?? 0;
+    if (amountCents > balanceCents) return send(res, 400, { error: 'Saldo insuficiente no Lastro Bank' });
+    const interestCents = Math.round(amountCents * 0.04);
     const retirada = {
       id: crypto.randomUUID(),
-      valor,
-      juros: Number((valor * 0.04).toFixed(2)),
-      totalDevolver: Number((valor * 1.04).toFixed(2)),
+      valor: centsToMoney(amountCents),
+      juros: centsToMoney(interestCents),
+      totalDevolver: centsToMoney(amountCents + interestCents),
       data: new Date().toISOString().slice(0, 10),
       status: 'aberto'
     };
-    data.banco.saldo = moneyValue(data.banco.saldo - valor);
+    data.banco.saldo = centsToMoney(balanceCents - amountCents);
     data.banco.retiradas.unshift(retirada);
     await writeDb(db);
     return send(res, 201, retirada);
@@ -1200,7 +1328,7 @@ async function handleApi(req, res, pathname) {
     if (retirada.status !== 'aberto') return send(res, 400, { error: 'Retirada ja devolvida' });
     retirada.status = 'devolvido';
     retirada.dataDevolucao = new Date().toISOString().slice(0, 10);
-    data.banco.saldo = moneyValue(data.banco.saldo + moneyValue(retirada.totalDevolver));
+    data.banco.saldo = centsToMoney((parseMoneyCents(data.banco.saldo) ?? 0) + (parseMoneyCents(retirada.totalDevolver) ?? 0));
     await writeDb(db);
     return send(res, 200, retirada);
   }
@@ -1260,6 +1388,13 @@ async function handleApi(req, res, pathname) {
       data.contasCartoes[index] = normalizeAccountCard(updated);
       await writeDb(db);
       return send(res, 200, data.contasCartoes[index]);
+    }
+    if (name === 'investimentos') {
+      const index = data.investimentosCarteira.findIndex(item => item.id === id);
+      if (index === -1) return send(res, 404, { error: 'Investimento nao encontrado' });
+      data.investimentosCarteira[index] = normalizeInvestment({ ...data.investimentosCarteira[index], ...body, id });
+      await writeDb(db);
+      return send(res, 200, data.investimentosCarteira[index]);
     }
     if (name === 'metas') {
       const index = data.metas.findIndex(item => item.id === id);

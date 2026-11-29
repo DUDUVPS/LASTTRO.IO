@@ -68,6 +68,34 @@ test('saldos antigos viram saldo inicial sem alterar o valor exibido', () => {
   assert.equal(reloaded.saldo, 129.23);
 });
 
+test('novo banco cria debito e credito no mesmo grupo de uma vez', async () => {
+  const response = await request(tokenA, '/api/bancos', 'POST', {
+    nome: 'Banco novo', identificacao: 'Conta principal', saldo: '12,33',
+    creditoAtivo: true, limite: '1.200,00', usado: '234,00', vencimento: 10
+  });
+  assert.equal(response.status, 201);
+  assert.equal(response.data.contas.length, 2);
+  assert.equal(response.data.contas[0].saldo, 12.33);
+  assert.equal(response.data.contas[1].limite, 1200);
+  assert.equal(response.data.contas[0].groupId, response.data.contas[1].groupId);
+  const invalid = await request(tokenA, '/api/bancos', 'POST', {
+    nome: 'Invalido', saldo: '0,00', creditoAtivo: true, limite: '10,00', usado: '11,00'
+  });
+  assert.equal(invalid.status, 400);
+  assert.equal((await request(tokenB, '/api/contas-cartoes')).data.some(item => item.nome === 'Banco novo'), false);
+});
+
+test('Lasttro Bank preserva centavos e mostra juros antes da retirada', async () => {
+  assert.equal((await request(tokenA, '/api/banco/depositar', 'POST', { valor: '12,33' })).data.saldo, 12.33);
+  const withdrawal = await request(tokenA, '/api/banco/retirar', 'POST', { valor: '12,33' });
+  assert.equal(withdrawal.status, 201);
+  assert.equal(withdrawal.data.valor, 12.33);
+  assert.equal(withdrawal.data.juros, 0.49);
+  assert.equal(withdrawal.data.totalDevolver, 12.82);
+  assert.equal((await request(tokenA, '/api/dashboard')).data.banco.saldo, 0);
+  assert.equal((await request(tokenA, '/api/banco/depositar', 'POST', { valor: '12,333' })).status, 400);
+});
+
 test('transferencia ajusta duas contas e nao vira receita ou despesa', async () => {
   const source = await request(tokenA, '/api/contas-cartoes', 'POST', { tipo: 'conta', nome: 'Origem', saldo: '100,00' });
   const target = await request(tokenA, '/api/contas-cartoes', 'POST', { tipo: 'conta', nome: 'Destino', saldo: '5,00' });
@@ -235,6 +263,61 @@ test('editar transferencia atualiza os dois saldos sem duplicar efeito', async (
   const afterTransfer = (await request(tokenA, '/api/dashboard')).data;
   assert.equal(afterTransfer.contasCartoes.find(item => item.id === source.id).saldo, 38.91);
   assert.equal(afterTransfer.contasCartoes.find(item => item.id === target.id).saldo, 16.11);
+});
+
+test('editor de banco preserva saldo, centavos, historico e vinculo do cartao', async () => {
+  const created = await request(tokenA, '/api/bancos', 'POST', {
+    nome: 'Banco nativo', identificacao: 'Conta principal', saldo: '120,00',
+    creditoAtivo: true, limite: '500,00', usado: '0,00', vencimento: 12, fechamento: 5
+  });
+  assert.equal(created.status, 201);
+  const [account, card] = created.data.contas;
+  const spent = await request(tokenA, '/api/transacoes', 'POST', {
+    nome: 'Compra teste', tipo: 'saida', val: '12,33', data: '2026-11-28',
+    formaPagamento: 'debito', contaId: account.id
+  });
+  assert.equal(spent.status, 201);
+  assert.equal((await request(tokenB, `/api/bancos/${created.data.groupId}`, 'PUT', {
+    nome: 'Invasao', saldo: '1,00', creditoAtivo: false
+  })).status, 404);
+  const edited = await request(tokenA, `/api/bancos/${created.data.groupId}`, 'PUT', {
+    nome: 'Banco editado', identificacao: 'Reserva', saldo: '23,49',
+    creditoAtivo: true, limite: '600,00', usado: '10,01', vencimento: 15, fechamento: 8
+  });
+  assert.equal(edited.status, 200, JSON.stringify(edited.data));
+  let dashboard = (await request(tokenA, '/api/dashboard')).data;
+  assert.equal(dashboard.contasCartoes.find(item => item.id === account.id).saldo, 23.49);
+  assert.equal(dashboard.contasCartoes.find(item => item.id === card.id).limite, 600);
+  assert.ok(dashboard.transacoes.some(item => item.id === spent.data.id));
+  assert.equal((await request(tokenA, `/api/bancos/${created.data.groupId}`, 'PUT', {
+    nome: 'Banco editado', saldo: '23,49', creditoAtivo: false
+  })).status, 409);
+  const investment = await request(tokenA, '/api/investimentos', 'POST', { nome: 'Tesouro', valor: '12,33' });
+  assert.equal(investment.status, 201);
+  assert.equal((await request(tokenA, `/api/investimentos/${investment.data.id}`, 'PUT', { valor: '23,49' })).status, 200);
+  dashboard = (await request(tokenA, '/api/dashboard')).data;
+  assert.equal(dashboard.investimentosCarteira.find(item => item.id === investment.data.id).valor, 23.49);
+});
+
+test('banco guarda parcelamento anterior e impede comprometimento acima do limite', async () => {
+  const tooMuch = await request(tokenA, '/api/bancos', 'POST', {
+    nome: 'Cartao cheio', saldo: '0,00', creditoAtivo: true, limite: '100,00',
+    usado: '50,00', parceladoTotal: '100,00', parcelas: 2, parcelasPagas: 0
+  });
+  assert.equal(tooMuch.status, 400);
+  const bank = await request(tokenA, '/api/bancos', 'POST', {
+    nome: 'Parcelas', saldo: '0,00', creditoAtivo: true, limite: '100,00',
+    usado: '0,00', parceladoTotal: '90,01', parcelas: 3, parcelasPagas: 1
+  });
+  assert.equal(bank.status, 201, JSON.stringify(bank.data));
+  const card = bank.data.contas.find(item => item.tipo === 'cartao');
+  assert.equal(card.parceladoTotal, 90.01);
+  assert.equal(card.parcelasPagas, 1);
+  const invalid = await request(tokenA, `/api/bancos/${bank.data.groupId}`, 'PUT', {
+    nome: 'Parcelas', saldo: '0,00', creditoAtivo: true, limite: '10,00',
+    usado: '0,00', parceladoTotal: '90,01', parcelas: 3, parcelasPagas: 1
+  });
+  assert.equal(invalid.status, 400);
 });
 
 test('lancamentos simultaneos nao sobrescrevem um ao outro', async () => {

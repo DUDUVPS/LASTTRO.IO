@@ -1,0 +1,355 @@
+package br.app.lasttro
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Bundle
+import android.provider.CalendarContract
+import android.util.Base64
+import android.os.Build
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import org.json.JSONArray
+import org.json.JSONObject
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Calendar
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.io.ByteArrayOutputStream
+
+class MainActivity : ComponentActivity() {
+    private lateinit var store: SessionStore
+    private var token by mutableStateOf<String?>(null)
+    private var dashboard by mutableStateOf<JSONObject?>(null)
+    private var calendarEvents by mutableStateOf(JSONArray())
+    private var deviceEvents by mutableStateOf(JSONArray())
+    private var alerts by mutableStateOf(JSONArray())
+    private var dismissedAlerts by mutableStateOf<Set<String>>(emptySet())
+    private var calendarConnected by mutableStateOf(false)
+    private var selectedCalendarMonth = currentMonth()
+    private var loading by mutableStateOf(false)
+    private var error by mutableStateOf<String?>(null)
+    private var pendingStatement: Pair<String, JSONObject>? = null
+    private val statementFile = registerForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        val statement = pendingStatement
+        pendingStatement = null
+        if (uri != null && statement != null) try {
+            contentResolver.openOutputStream(uri)?.use { renderStatementPdf(it, statement.first, statement.second) }
+                ?: throw IllegalStateException("Nao foi possivel abrir o arquivo.")
+            error = null
+        } catch (cause: Exception) { error = cause.message ?: "Falha ao salvar PDF." }
+    }
+    private val calendarPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) loadDeviceCalendarMonth(selectedCalendarMonth)
+        else error = "Permissão do calendário não concedida."
+    }
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) NativeAlerts.schedule(this)
+    }
+    private val photoPicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) Thread {
+            try {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                val largest = maxOf(bounds.outWidth, bounds.outHeight)
+                if (largest <= 0) throw IllegalArgumentException("Imagem inválida.")
+                var sample = 1
+                while (largest / sample > 720) sample *= 2
+                val options = BitmapFactory.Options().apply { inSampleSize = sample }
+                val bitmap = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+                    ?: throw IllegalArgumentException("Imagem inválida.")
+                val buffer = ByteArrayOutputStream()
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 82, buffer)
+                bitmap.recycle()
+                if (buffer.size() > 500_000) throw IllegalArgumentException("Foto muito grande. Escolha outra imagem.")
+                val avatar = "data:image/jpeg;base64," + Base64.encodeToString(buffer.toByteArray(), Base64.NO_WRAP)
+                runOnUiThread { mutate("POST", "/api/profile", JSONObject().put("avatar", avatar)) }
+            } catch (cause: Exception) {
+                runOnUiThread { error = cause.message ?: "Falha ao carregar foto." }
+            }
+        }.start()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        store = SessionStore(this)
+        token = store.get("token")
+        setContent {
+            val colors = darkColorScheme(
+                primary = Color(0xFFA873FF),
+                secondary = Color(0xFF29D3B0),
+                background = Color(0xFF101014),
+                surface = Color(0xFF1B1B22),
+                onPrimary = Color(0xFF101014),
+                onBackground = Color(0xFFF5F3F8),
+                onSurface = Color(0xFFF5F3F8)
+            )
+            MaterialTheme(colorScheme = colors) {
+                Surface(Modifier.fillMaxSize()) {
+                    LasttroRoot(
+                        signedIn = token != null,
+                        dashboard = dashboard,
+                        calendarEvents = calendarEvents,
+                        deviceEvents = deviceEvents,
+                        alerts = alerts,
+                        dismissedAlerts = dismissedAlerts,
+                        calendarConnected = calendarConnected,
+                        loading = loading,
+                        error = error,
+                        onLogin = ::beginLogin,
+                        onRefresh = ::loadDashboard,
+                        onMutation = ::mutate,
+                        onConnectCalendar = ::connectCalendar,
+                        onCalendarMonth = ::loadCalendarMonth,
+                        onConnectDeviceCalendar = ::connectDeviceCalendar,
+                        onExportStatement = ::exportStatement,
+                        onOpenNotifications = ::requestNotifications,
+                        onDismissAlert = ::dismissAlert,
+                        onClearAlerts = ::clearAlerts,
+                        onPickPhoto = { photoPicker.launch("image/*") },
+                        onRemovePhoto = { mutate("POST", "/api/profile", JSONObject().put("avatar", "")) },
+                        onLogout = ::logout
+                    )
+                }
+            }
+        }
+        handleCallback(intent)
+        if (token != null) loadDashboard()
+        if (token != null) requestNotificationsOnce()
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED) {
+            loadDeviceCalendarMonth(selectedCalendarMonth)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleCallback(intent)
+    }
+
+    private fun beginLogin() {
+        val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        val verifier = Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+        val digest = MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.UTF_8))
+        val challenge = Base64.encodeToString(digest, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+        store.put("pendingVerifier", verifier)
+        error = null
+        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(ApiClient.loginUrl(challenge))))
+    }
+
+    private fun handleCallback(intent: Intent?) {
+        val uri = intent?.data ?: return
+        if (uri.scheme != "lasttro" || uri.host != "auth") return
+        intent.data = null
+        if (uri.getQueryParameter("calendar") == "connected") {
+            loadDashboard()
+            return
+        }
+        val code = uri.getQueryParameter("code") ?: return
+        val verifier = store.get("pendingVerifier") ?: run {
+            error = "Login expirado. Tente novamente."
+            return
+        }
+        loading = true
+        Thread {
+            try {
+                val result = ApiClient.post("/api/auth/mobile/exchange", JSONObject().put("code", code).put("verifier", verifier))
+                val sessionToken = result.getString("token")
+                store.put("token", sessionToken)
+                store.put("email", result.getJSONObject("user").getString("email"))
+                store.clear("pendingVerifier")
+                runOnUiThread {
+                    token = sessionToken
+                    error = null
+                    loadDashboard()
+                    requestNotificationsOnce()
+                }
+            } catch (cause: Exception) {
+                runOnUiThread {
+                    loading = false
+                    error = cause.message ?: "Nao foi possivel entrar."
+                }
+            }
+        }.start()
+    }
+
+    private fun loadDashboard() {
+        val currentToken = token ?: return
+        loading = true
+        Thread {
+            try {
+                val result = ApiClient.get("/api/dashboard", currentToken)
+                val newAlerts = try { ApiClient.get("/api/mobile/alerts", currentToken).optJSONArray("alerts") ?: JSONArray() }
+                    catch (_: Exception) { JSONArray() }
+                val calendarStatus = try { ApiClient.get("/api/calendar/status", currentToken) } catch (_: Exception) { JSONObject() }
+                val connected = calendarStatus.optBoolean("connected")
+                val month = selectedCalendarMonth
+                val events = if (connected) {
+                    try { ApiClient.get("/api/calendar/events?month=$month", currentToken).optJSONArray("events") ?: JSONArray() }
+                    catch (_: Exception) { JSONArray() }
+                } else JSONArray()
+                runOnUiThread {
+                    dashboard = result
+                    alerts = newAlerts
+                    dismissedAlerts = NativeAlerts.dismissed(this)
+                    calendarConnected = connected
+                    calendarEvents = events
+                    loading = false
+                    error = null
+                    NativeAlerts.schedule(this)
+                }
+            } catch (cause: Exception) {
+                runOnUiThread {
+                    loading = false
+                    if (cause is ApiException && cause.status == 401) {
+                        store.clear("token")
+                        NativeAlerts.cancel(this)
+                        token = null
+                        dashboard = null
+                    }
+                    error = cause.message ?: "Falha ao atualizar."
+                }
+            }
+        }.start()
+    }
+
+    private fun mutate(method: String, path: String, body: JSONObject?) {
+        val currentToken = token ?: return
+        loading = true
+        Thread {
+            try {
+                when (method) {
+                    "POST" -> ApiClient.post(path, body ?: JSONObject(), currentToken)
+                    "PUT" -> ApiClient.put(path, body ?: JSONObject(), currentToken)
+                    "DELETE" -> ApiClient.delete(path, currentToken)
+                    else -> throw IllegalArgumentException("Metodo invalido")
+                }
+                runOnUiThread { loadDashboard() }
+            } catch (cause: Exception) {
+                runOnUiThread {
+                    loading = false
+                    error = cause.message ?: "Nao foi possivel salvar."
+                }
+            }
+        }.start()
+    }
+
+    private fun connectCalendar() {
+        val currentToken = token ?: return
+        Thread {
+            try {
+                val url = ApiClient.get("/api/auth/calendar-url?mobile=1", currentToken).getString("url")
+                runOnUiThread { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+            } catch (cause: Exception) {
+                runOnUiThread { error = cause.message ?: "Nao foi possivel conectar a agenda." }
+            }
+        }.start()
+    }
+
+    private fun loadCalendarMonth(month: String) {
+        val currentToken = token ?: return
+        selectedCalendarMonth = month
+        loadDeviceCalendarMonth(month)
+        if (!calendarConnected) return
+        Thread {
+            try {
+                val events = ApiClient.get("/api/calendar/events?month=$month", currentToken).optJSONArray("events") ?: JSONArray()
+                runOnUiThread { calendarEvents = events }
+            } catch (cause: Exception) {
+                runOnUiThread { error = cause.message ?: "Falha ao carregar agenda." }
+            }
+        }.start()
+    }
+
+    private fun connectDeviceCalendar() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED) {
+            loadDeviceCalendarMonth(selectedCalendarMonth)
+        } else calendarPermission.launch(Manifest.permission.READ_CALENDAR)
+    }
+
+    private fun loadDeviceCalendarMonth(month: String) {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) return
+        Thread {
+            try {
+                val parts = month.split('-').map(String::toInt)
+                val start = Calendar.getInstance().apply { set(parts[0], parts[1] - 1, 1, 0, 0, 0); set(Calendar.MILLISECOND, 0) }
+                val end = start.clone() as Calendar
+                end.add(Calendar.MONTH, 1)
+                val uri = CalendarContract.Instances.CONTENT_URI.buildUpon().also {
+                    android.content.ContentUris.appendId(it, start.timeInMillis)
+                    android.content.ContentUris.appendId(it, end.timeInMillis)
+                }.build()
+                val events = JSONArray()
+                contentResolver.query(uri, arrayOf(CalendarContract.Instances.TITLE, CalendarContract.Instances.BEGIN), null, null,
+                    CalendarContract.Instances.BEGIN + " ASC")?.use { cursor ->
+                    val formatter = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT)
+                    while (cursor.moveToNext()) {
+                        val title = cursor.getString(0) ?: "Compromisso"
+                        events.put(JSONObject().put("nome", title).put("inicio", formatter.format(java.util.Date(cursor.getLong(1)))))
+                    }
+                }
+                runOnUiThread { deviceEvents = events }
+            } catch (cause: Exception) {
+                runOnUiThread { error = cause.message ?: "Falha ao ler calendário do aparelho." }
+            }
+        }.start()
+    }
+
+    private fun logout() {
+        val currentToken = token
+        NativeAlerts.cancel(this)
+        store.clear("token")
+        store.clear("email")
+        dashboard = null
+        token = null
+        alerts = JSONArray()
+        if (currentToken != null) Thread {
+            try { ApiClient.post("/api/logout", JSONObject(), currentToken) } catch (_: Exception) { }
+        }.start()
+    }
+
+    private fun exportStatement(month: String, data: JSONObject) {
+        pendingStatement = month to data
+        statementFile.launch("lasttro-extrato-$month.pdf")
+    }
+
+    private fun requestNotificationsOnce() {
+        if (Build.VERSION.SDK_INT < 33) { NativeAlerts.schedule(this); return }
+        val preferences = getSharedPreferences("lasttro_permissions", MODE_PRIVATE)
+        if (!preferences.getBoolean("askedNotifications", false)) {
+            preferences.edit().putBoolean("askedNotifications", true).apply()
+            requestNotifications()
+        } else NativeAlerts.schedule(this)
+    }
+
+    private fun requestNotifications() {
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else NativeAlerts.schedule(this)
+    }
+
+    private fun dismissAlert(id: String) {
+        NativeAlerts.dismiss(this, id)
+        dismissedAlerts = NativeAlerts.dismissed(this)
+    }
+
+    private fun clearAlerts() {
+        alerts.objects().forEach { NativeAlerts.dismiss(this, it.optString("id")) }
+        dismissedAlerts = NativeAlerts.dismissed(this)
+    }
+}
