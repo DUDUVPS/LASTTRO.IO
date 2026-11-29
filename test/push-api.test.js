@@ -52,3 +52,23 @@ test('assinatura push pertence apenas a conta ativa e sai no logout', async () =
   saved = JSON.parse(fs.readFileSync(file, 'utf8'));
   assert.equal(saved.auth.users[1].pushSubscriptions.length, 0);
 });
+
+test('assinatura web antiga pode ser removida sem sair da conta', async () => {
+  const file = path.join(testDataDir, 'db.json');
+  const token = createSession('admin@lasttro.local');
+  const endpoint = 'https://push.example/legacy';
+  const subscribe = await fetch(`${baseUrl}/api/push/subscribe`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ endpoint, keys: { p256dh: 'key', auth: 'key' } })
+  });
+  assert.equal(subscribe.status, 201);
+  const unsubscribe = await fetch(`${baseUrl}/api/push/unsubscribe`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ endpoint })
+  });
+  assert.equal(unsubscribe.status, 200);
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.equal(saved.auth.users[0].pushSubscriptions.length, 0);
+});

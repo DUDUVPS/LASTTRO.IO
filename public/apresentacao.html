@@ -3,225 +3,77 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#050816">
-  <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="Lasttro Systems">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <title>Lasttro Systems | Gestao Pessoal</title>
-  <meta name="description" content="Lasttro Gestao Pessoal centraliza financeiro, saude, trabalho, faculdade, documentos e rotina em um so sistema.">
-  <link rel="icon" href="/assets/favicon-32.png?v=4" type="image/png" sizes="32x32">
-  <link rel="shortcut icon" href="/favicon.ico?v=4" type="image/x-icon">
-  <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="apple-touch-icon" href="/assets/app-icon-192.png">
+  <meta name="theme-color" content="#0c0d15">
+  <meta name="description" content="Lasttro reúne financeiro, metas, faculdade e agenda em um lugar para você cuidar da vida com mais clareza.">
+  <title>Lasttro | Sua vida em ordem</title>
+  <link rel="icon" href="/assets/favicon-32.png" type="image/png" sizes="32x32">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Rajdhani:wght@600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Rajdhani:wght@600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
   <script src="/theme.js"></script>
+  <script defer src="/retire-pwa.js"></script>
   <link rel="stylesheet" href="/presentation.css">
 </head>
 <body>
-  <div class="site-shell">
-    <header class="site-header">
-      <a class="brand" href="/" aria-label="Lasttro Systems">
-        <span class="brand-mark">LS</span>
-        <span>
-          <strong>Lasttro Systems</strong>
-          <small>ecossistema de sistemas</small>
-        </span>
-      </a>
-      <nav class="desktop-nav" aria-label="Navegacao principal">
-        <a href="/servicos">Servicos</a>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="/" aria-label="Lasttro, página inicial"><img src="/assets/logo-nome.png" alt="Lasttro"></a>
+      <nav class="desktop-nav" aria-label="Navegação principal">
+        <a href="/servicos">O Lasttro</a>
         <a href="/funcionalidades">Funcionalidades</a>
-        <a href="/planos">Planos</a>
+        <a href="/planos">Acesso</a>
         <a href="/sobre">Sobre</a>
       </nav>
-      <div class="header-actions">
-        <a class="ghost-link" href="/app">Fazer login</a>
-        <a class="primary-link small" href="mailto:contato@lasttro.app.br?subject=Agendar%20demo%20Lasttro%20Systems">Agendar demo</a>
+      <div class="header-actions"><a class="header-login" href="/app">Entrar <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i></a></div>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-scene" aria-hidden="true">
+        <div class="scene-sidebar"><span class="scene-symbol">LT</span><i class="fa-solid fa-house"></i><i class="fa-solid fa-wallet"></i><i class="fa-solid fa-bullseye"></i><i class="fa-solid fa-graduation-cap"></i></div>
+        <div class="scene-dashboard">
+          <div class="scene-heading"><span>Visão geral</span><small>este mês</small></div>
+          <div class="scene-balance"><small>Saldo disponível</small><strong>R$ 2.480,50</strong><span><i class="fa-solid fa-arrow-trend-up"></i> Seu mês em movimento</span></div>
+          <div class="scene-metrics"><div><small>Entradas</small><b>R$ 3.200,00</b></div><div><small>Gastos</small><b>R$ 719,50</b></div></div>
+          <div class="scene-lists"><div><span><i class="fa-solid fa-list-check"></i> Próximos passos</span><p>Organizar o orçamento <i class="fa-solid fa-check"></i></p><p>Revisar metas <i class="fa-solid fa-arrow-right"></i></p></div><div><span><i class="fa-solid fa-calendar-days"></i> Agenda</span><p>Trabalho da faculdade <b>amanhã</b></p><p>Compromisso <b>sexta</b></p></div></div>
+        </div>
       </div>
-    </header>
-
-    <main>
-      <section class="hero">
-        <div class="hero-copy">
-          <span class="eyebrow">Lasttro Systems &gt; Lasttro Gestao Pessoal</span>
-          <h1>Gerencie sua vida com inteligencia, em um so sistema.</h1>
-          <p>O Lasttro Gestao Pessoal centraliza financeiro, saude, trabalho, faculdade, documentos e rotina para voce ter mais controle, organizacao e tempo para o que importa.</p>
-          <div class="hero-actions">
-            <a class="primary-link" href="mailto:contato@lasttro.app.br?subject=Agendar%20demonstracao%20Lasttro%20Gestao%20Pessoal">Agendar demonstracao</a>
-          </div>
-          <div class="hero-proof">
-            <span><i class="fa-solid fa-shield-halved"></i> Dados organizados por conta</span>
-            <span><i class="fa-solid fa-mobile-screen"></i> Experiencia web e PWA</span>
-          </div>
-        </div>
-
-        <div class="product-mockup" aria-label="Mockup do dashboard Lasttro Gestao Pessoal">
-          <div class="mock-glow"></div>
-          <div class="mock-window">
-            <div class="mock-topbar">
-              <span></span><span></span><span></span>
-              <b>Lasttro Gestao Pessoal</b>
-            </div>
-            <div class="mock-hero-card">
-              <small>visao integrada</small>
-              <strong>Controle total em tempo real</strong>
-              <div class="mock-line"><span></span></div>
-            </div>
-            <div class="mock-grid">
-              <article><i class="fa-solid fa-wallet"></i><strong>Financeiro</strong><span>saldo, gastos e metas</span></article>
-              <article><i class="fa-solid fa-heart-pulse"></i><strong>Saude</strong><span>habitos e bem-estar</span></article>
-              <article><i class="fa-solid fa-briefcase"></i><strong>Trabalho</strong><span>tarefas e prazos</span></article>
-              <article><i class="fa-solid fa-graduation-cap"></i><strong>Faculdade</strong><span>materias e provas</span></article>
-              <article><i class="fa-solid fa-folder-open"></i><strong>Documentos</strong><span>arquivos importantes</span></article>
-              <article><i class="fa-solid fa-bullseye"></i><strong>Rotina &amp; Metas</strong><span>evolucao diaria</span></article>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section class="section split-section" id="servicos">
-        <div class="section-copy">
-          <span class="eyebrow">Servicos e produtos</span>
-          <h2>Um ecossistema Lasttro para tudo que importa</h2>
-          <p>A Lasttro Systems conecta solucoes inteligentes para diferentes areas da sua vida. O primeiro servico em destaque e o Lasttro Gestao Pessoal.</p>
-        </div>
-        <div class="services-grid">
-          <article class="service-card featured">
-            <span class="status active">Em destaque</span>
-            <h3>Lasttro Gestao Pessoal</h3>
-            <p>Organize sua vida pessoal em modulos conectados: dinheiro, saude, estudos, trabalho, documentos e metas.</p>
-            <a href="/funcionalidades">Explorar modulos <i class="fa-solid fa-arrow-right"></i></a>
-          </article>
-          <article class="service-card">
-            <span class="status">Em breve</span>
-            <h3>Lasttro Financeiro</h3>
-          </article>
-          <article class="service-card">
-            <span class="status">Em breve</span>
-            <h3>Lasttro Saude</h3>
-          </article>
-          <article class="service-card">
-            <span class="status">Em breve</span>
-            <h3>Lasttro Academico</h3>
-          </article>
-        </div>
-      </section>
-
-      <section class="section" id="funcionalidades">
-        <div class="section-head">
-          <span class="eyebrow">Funcionalidades</span>
-          <h2>Tudo que voce precisa em um so lugar</h2>
-        </div>
-        <div class="feature-grid">
-          <article><i class="fa-solid fa-wallet"></i><h3>Financeiro</h3><p>Controle receitas, gastos, contas, metas e tenha clareza do seu dinheiro.</p></article>
-          <article><i class="fa-solid fa-heart-pulse"></i><h3>Saude</h3><p>Acompanhe consultas, medicamentos, exames, habitos e bem-estar.</p></article>
-          <article><i class="fa-solid fa-briefcase"></i><h3>Trabalho</h3><p>Organize tarefas, projetos, prazos e compromissos profissionais.</p></article>
-          <article><i class="fa-solid fa-graduation-cap"></i><h3>Faculdade</h3><p>Gerencie materias, provas, trabalhos, notas e prazos academicos.</p></article>
-          <article><i class="fa-solid fa-folder-open"></i><h3>Documentos</h3><p>Guarde e organize arquivos importantes com seguranca.</p></article>
-          <article><i class="fa-solid fa-bullseye"></i><h3>Rotina &amp; Metas</h3><p>Crie habitos, acompanhe metas e evolua todos os dias.</p></article>
-        </div>
-      </section>
-
-      <section class="section process-section" id="sobre">
-        <div class="section-head">
-          <span class="eyebrow">Como funciona</span>
-          <h2>Do acesso ao controle completo da rotina</h2>
-        </div>
-        <div class="process-grid">
-          <article><span>01</span><h3>Entre com Google</h3><p>Acesse o sistema com sua conta Google.</p></article>
-          <article><span>02</span><h3>Personalize seus modulos</h3><p>Use as areas que fazem sentido para sua vida.</p></article>
-          <article><span>03</span><h3>Centralize sua rotina</h3><p>Reuna compromissos, informacoes e registros em um so lugar.</p></article>
-          <article><span>04</span><h3>Acompanhe sua evolucao</h3><p>Veja dados, progresso e proximos passos com clareza.</p></article>
-        </div>
-      </section>
-
-      <section class="section benefits-section">
-        <div class="section-head">
-          <span class="eyebrow">Beneficios</span>
-          <h2>Por que usar o Lasttro Gestao Pessoal?</h2>
-        </div>
-        <div class="benefits-grid">
-          <article>Centralizacao total</article>
-          <article>Mais organizacao no dia a dia</article>
-          <article>Visao completa da sua vida</article>
-          <article>Decisoes melhores com dados</article>
-          <article>Seguranca e privacidade</article>
-          <article>Experiencia simples e moderna</article>
-        </div>
-      </section>
-
-      <section class="section plans-section" id="planos">
-        <div>
-          <span class="eyebrow">Planos</span>
-          <h2>Comece pelo Lasttro Gestao Pessoal</h2>
-          <p>Os planos serao estruturados para quem quer organizar a vida pessoal com uma experiencia completa, segura e moderna.</p>
-        </div>
-        <a class="primary-link" href="mailto:contato@lasttro.app.br?subject=Agendar%20demo%20Lasttro%20Systems">Agendar demo</a>
-      </section>
-
-      <section class="section faq-section">
-        <div class="section-head">
-          <span class="eyebrow">FAQ</span>
-          <h2>Perguntas frequentes</h2>
-        </div>
-        <div class="faq-list">
-          <details open>
-            <summary>O que e o Lasttro Gestao Pessoal?</summary>
-            <p>Um sistema para centralizar areas importantes da vida, como financeiro, saude, trabalho, faculdade, documentos, rotina e metas.</p>
-          </details>
-          <details>
-            <summary>Posso acessar em outros dispositivos?</summary>
-            <p>Sim. O sistema e web e pode ser acessado pelo navegador. Tambem pode ser instalado como PWA em dispositivos compativeis.</p>
-          </details>
-          <details>
-            <summary>Meus dados estao seguros?</summary>
-            <p>Os dados ficam vinculados a sua conta e sao salvos no banco do sistema. O acesso exige autenticacao.</p>
-          </details>
-          <details>
-            <summary>Posso personalizar os modulos?</summary>
-            <p>A proposta do Lasttro e permitir que voce organize a experiencia de acordo com sua rotina e prioridades.</p>
-          </details>
-          <details>
-            <summary>O sistema funciona offline?</summary>
-            <p>O app possui suporte PWA e pagina offline. Para sincronizar e salvar dados no servidor, a conexao com internet e necessaria.</p>
-          </details>
-          <details>
-            <summary>Como meus dados sao tratados?</summary>
-            <p>Os dados sao usados para alimentar os modulos do sistema e gerar organizacao, historico e visoes do proprio usuario.</p>
-          </details>
-        </div>
-      </section>
-
-      <section class="final-cta">
-        <span class="eyebrow">Lasttro Systems</span>
-        <h2>Centralize sua vida com o Lasttro Systems.</h2>
-        <p>Mais organizacao, equilibrio e resultado para voce.</p>
-        <a class="primary-link" href="mailto:contato@lasttro.app.br?subject=Agendar%20demonstracao%20Lasttro%20Systems">Agendar demonstracao</a>
-      </section>
-    </main>
-
-    <footer class="site-footer">
-      <div>
-        <strong>Lasttro Systems</strong>
-        <p>Plataforma inteligente que centraliza e organiza o que realmente importa na sua vida.</p>
+      <div class="hero-content wrap">
+        <span class="eyebrow"><span></span> Gestão pessoal de verdade</span>
+        <h1 id="hero-title">Lasttro<span>.</span></h1>
+        <p class="hero-lead">Sua vida em ordem, do seu jeito.</p>
+        <p class="hero-detail">Dinheiro, metas, faculdade e agenda conectados em um espaço simples para planejar melhor e acompanhar o que importa.</p>
+        <div class="hero-actions"><a class="button button-primary" href="/app">Entrar no Lasttro <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a><a class="button button-outline" href="/funcionalidades">Conhecer o sistema</a></div>
       </div>
-      <nav>
-        <a href="/servicos">Servicos</a>
-        <a href="/funcionalidades">Funcionalidades</a>
-        <a href="/sobre">Sobre</a>
-        <a href="/suporte">Suporte</a>
-      </nav>
-      <span>&copy; 2026 Lasttro Systems. Todos os direitos reservados.</span>
-    </footer>
-  </div>
+      <div class="hero-bottom wrap"><span>SEU ESPAÇO PARA SEGUIR EM FRENTE</span><a href="#modulos" aria-label="Explorar módulos"><i class="fa-solid fa-arrow-down" aria-hidden="true"></i></a></div>
+    </section>
 
-  <script>
-    if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js'));
-    }
-  </script>
+    <section class="module-section" id="modulos">
+      <div class="wrap">
+        <div class="section-heading"><span class="kicker">Tudo conectado</span><h2>Menos abas. Mais clareza.</h2><p>O Lasttro reúne as partes do seu dia que costumam ficar espalhadas.</p></div>
+        <div class="module-grid">
+          <article><div class="module-icon finance"><i class="fa-solid fa-wallet"></i></div><span>01 / FINANCEIRO</span><h3>Seu dinheiro, sem perder o fio.</h3><p>Acompanhe contas, cartões, lançamentos, orçamento, investimentos e extratos por mês.</p></article>
+          <article><div class="module-icon goals"><i class="fa-solid fa-bullseye"></i></div><span>02 / METAS</span><h3>Objetivos que saem do papel.</h3><p>Defina o que deseja alcançar e veja o progresso sem limitar suas metas ao dinheiro.</p></article>
+          <article><div class="module-icon faculty"><i class="fa-solid fa-graduation-cap"></i></div><span>03 / FACULDADE</span><h3>Estudos no lugar certo.</h3><p>Organize tarefas, provas, trabalhos, matérias e o tempo dedicado aos estudos.</p></article>
+          <article><div class="module-icon calendar"><i class="fa-solid fa-calendar-days"></i></div><span>04 / AGENDA</span><h3>O dia inteiro à vista.</h3><p>Consulte compromissos e conecte sua agenda Google ao calendário do Lasttro.</p></article>
+        </div>
+      </div>
+    </section>
+
+    <section class="feature-band">
+      <div class="wrap feature-layout">
+        <div><span class="kicker">Feito para acompanhar</span><h2>Decida com seus dados, não no escuro.</h2><p>Veja o mês atual com entradas, gastos e saldo. Abra os detalhes quando precisar e mantenha o foco no próximo passo.</p><a class="text-link" href="/funcionalidades">Explorar funcionalidades <i class="fa-solid fa-arrow-right"></i></a></div>
+        <div class="feature-visual" aria-label="Prévia ilustrativa do financeiro Lasttro"><div class="visual-top"><span>FINANCEIRO</span><i class="fa-solid fa-arrow-trend-up"></i></div><div class="visual-total"><small>Resultado do mês</small><strong>+ R$ 480,20</strong></div><div class="visual-bars"><span style="height:42%"></span><span style="height:63%"></span><span style="height:56%"></span><span style="height:82%"></span><span style="height:68%"></span><span style="height:95%"></span><span style="height:72%"></span></div><div class="visual-foot"><span>Entradas</span><span>Gastos</span><span>Saldo</span></div></div>
+      </div>
+    </section>
+
+    <section class="access-section">
+      <div class="wrap access-layout"><div><span class="kicker">No seu ritmo</span><h2>No celular. No navegador. Na sua rotina.</h2><p>Use o aplicativo Android para acompanhar a vida em movimento ou entre pelo navegador quando estiver no computador.</p></div><div class="access-actions"><a class="button button-primary" href="/app">Abrir no navegador <i class="fa-solid fa-arrow-right"></i></a><a class="button button-outline" href="/servicos">Conhecer o Lasttro</a></div></div>
+    </section>
+  </main>
+
+  <footer class="site-footer"><div class="wrap footer-inner"><div><img src="/assets/logo-nome.png" alt="Lasttro"><p>Organização para a vida que acontece.</p></div><nav aria-label="Rodapé"><a href="/servicos">O Lasttro</a><a href="/funcionalidades">Funcionalidades</a><a href="/planos">Acesso</a><a href="/sobre">Sobre</a><a href="/suporte">Suporte</a></nav><small>© 2026 Lasttro. Todos os direitos reservados.</small></div></footer>
 </body>
 </html>

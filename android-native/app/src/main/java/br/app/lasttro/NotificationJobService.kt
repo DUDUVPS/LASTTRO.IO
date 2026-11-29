@@ -15,13 +15,14 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
+import java.util.Calendar
 import androidx.core.content.ContextCompat
 
 private const val JOB_ID = 1212
 private const val FIRST_JOB_ID = 1213
 private const val CHANNEL_ID = "lasttro_reminders"
-private const val REPEAT_MS = 3L * 60 * 60 * 1000
-private const val SAME_ALERT_GAP_MS = 6L * 60 * 60 * 1000
+private const val REPEAT_MS = 60L * 60 * 1000
+private const val SAME_ALERT_GAP_MS = 24L * 60 * 60 * 1000
 
 internal object NativeAlerts {
     fun preferences(context: Context) = context.getSharedPreferences(
@@ -39,7 +40,7 @@ internal object NativeAlerts {
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         try {
             val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
-            if (scheduler.getPendingJob(JOB_ID) != null) return
+            if (scheduler.getPendingJob(JOB_ID)?.intervalMillis == REPEAT_MS) return
             val job = JobInfo.Builder(JOB_ID, ComponentName(context, NotificationJobService::class.java))
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                 .setPeriodic(REPEAT_MS)
@@ -73,7 +74,9 @@ class NotificationJobService : JobService() {
                 val preferences = NativeAlerts.preferences(this)
                 val dismissed = NativeAlerts.dismissed(this)
                 val now = System.currentTimeMillis()
-                alerts.take(3).forEach { alert ->
+                val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+                if (hour !in 8..21) return@Thread
+                alerts.filterNot { it.optString("id").startsWith("general-") }.take(3).forEach { alert ->
                     val id = alert.optString("id")
                     if (id.isBlank() || id in dismissed || now - preferences.getLong("sent-$id", 0) < SAME_ALERT_GAP_MS) return@forEach
                     val intent = Intent(this, MainActivity::class.java)

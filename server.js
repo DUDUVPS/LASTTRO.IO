@@ -1104,6 +1104,15 @@ async function handleApi(req, res, pathname) {
     return send(res, 201, { ok: true, enabled: PUSH_ENABLED, count: currentUser.pushSubscriptions.length });
   }
 
+  if (req.method === 'POST' && pathname === '/api/push/unsubscribe') {
+    if (!currentUser) return send(res, 404, { error: 'Usuario nao encontrado' });
+    const { endpoint } = await readBody(req);
+    if (typeof endpoint !== 'string' || !endpoint) return send(res, 400, { error: 'Assinatura invalida' });
+    currentUser.pushSubscriptions = currentUser.pushSubscriptions.filter(item => item.endpoint !== endpoint);
+    await writeDb(db);
+    return send(res, 200, { ok: true });
+  }
+
   if (req.method === 'POST' && pathname === '/api/push/test') {
     if (!currentUser) return send(res, 404, { error: 'Usuario nao encontrado' });
     if (!PUSH_ENABLED) {

@@ -289,9 +289,6 @@ function showApp() {
   qs('#loginScreen').classList.add('hidden');
   qs('#appShell').classList.remove('locked');
   setAuthMessage('');
-  if (localStorage.getItem('lasttroNotificationsEnabled') === 'true' && window.Notification?.permission === 'granted') {
-    subscribePushNotifications().catch(error => console.warn('Nao foi possivel renovar o push:', error));
-  }
 }
 
 function setAuthMessage(message, type = 'error') {
@@ -1140,9 +1137,6 @@ function renderSmartSuggestions() {
   const dismissed = dismissedNotificationIds();
   const visibleSuggestions = suggestions.filter(item => !dismissed.has(notificationId(item)));
   const panel = qs('#smartPanel');
-  const notificationAction = browserNotificationsSupported()
-    ? `<button class="pill-button" type="button" data-enable-browser-notifications><i class="fa-regular fa-bell"></i><span>${Notification.permission === 'granted' && localStorage.getItem('lasttroNotificationsEnabled') === 'true' ? 'Notificacoes ativas' : 'Ativar no celular'}</span></button>`
-    : '<small>Notificacoes do sistema indisponiveis neste navegador.</small>';
   if (panel) {
     const first = visibleSuggestions[0] || suggestions[0];
     panel.innerHTML = `
@@ -1171,7 +1165,6 @@ function renderSmartSuggestions() {
           <button class="mini-dismiss" type="button" data-dismiss-notification="${escapeHtml(notificationId(item))}" aria-label="Apagar notificacao"><i class="fa-solid fa-xmark"></i></button>
         </article>
       `).join('') || emptyTemplate('Nenhuma notificacao ativa agora.')}
-      <div class="notification-actions">${notificationAction}</div>
     `;
   }
   markPrivateValues();
@@ -1219,63 +1212,6 @@ function showToast(title, text) {
   toast.innerHTML = `<strong>${escapeHtml(title)}</strong><small>${escapeHtml(text)}</small>`;
   stack.appendChild(toast);
   setTimeout(() => toast.remove(), 4500);
-}
-
-function browserNotificationsSupported() {
-  return 'Notification' in window;
-}
-
-function urlBase64ToUint8Array(base64String) {
-  const padding = '='.repeat((4 - base64String.length % 4) % 4);
-  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
-  const rawData = window.atob(base64);
-  return Uint8Array.from([...rawData].map(char => char.charCodeAt(0)));
-}
-
-async function subscribePushNotifications() {
-  if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
-    return { subscribed: false, reason: 'Push indisponivel neste navegador.' };
-  }
-  const config = await api('/api/push/public-key');
-  if (!config.enabled || !config.publicKey) {
-    return { subscribed: false, reason: 'Configure as chaves VAPID no Railway para notificacoes reais.' };
-  }
-  const registration = await navigator.serviceWorker.ready;
-  let subscription = await registration.pushManager.getSubscription();
-  if (!subscription) {
-    subscription = await registration.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(config.publicKey)
-    });
-  }
-  await api('/api/push/subscribe', {
-    method: 'POST',
-    body: JSON.stringify(subscription)
-  });
-  return { subscribed: true };
-}
-
-async function enableBrowserNotifications() {
-  if (!browserNotificationsSupported()) {
-    showToast('Nao disponivel', 'Este navegador nao liberou notificacoes para o app.');
-    return;
-  }
-  let permission = Notification.permission;
-  if (permission === 'default') permission = await Notification.requestPermission();
-  if (permission !== 'granted') {
-    showToast('Notificacoes bloqueadas', 'Ative a permissao do site no Chrome para receber no celular.');
-    renderSmartSuggestions();
-    return;
-  }
-  const push = await subscribePushNotifications().catch(error => ({ subscribed: false, reason: safeApiError(error.message) || error.message }));
-  if (push.subscribed) {
-    localStorage.setItem('lasttroNotificationsEnabled', 'true');
-    showToast('Notificacoes ativas', 'Os avisos chegarao mesmo com o app fechado.');
-  } else {
-    localStorage.removeItem('lasttroNotificationsEnabled');
-    showToast('Push indisponivel', push.reason || 'Nao foi possivel inscrever este aparelho.');
-  }
-  renderSmartSuggestions();
 }
 
 function renderMonthlyStatements() {
@@ -4197,12 +4133,6 @@ function bindEvents() {
   });
 
   document.body.addEventListener('click', event => {
-    const notificationEnableButton = event.target.closest('[data-enable-browser-notifications]');
-    if (notificationEnableButton) {
-      enableBrowserNotifications();
-      return;
-    }
-
     const dismissNotificationButton = event.target.closest('[data-dismiss-notification]');
     if (dismissNotificationButton) {
       dismissNotification(dismissNotificationButton.dataset.dismissNotification);

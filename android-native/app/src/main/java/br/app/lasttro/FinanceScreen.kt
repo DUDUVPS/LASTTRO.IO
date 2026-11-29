@@ -87,7 +87,7 @@ private fun FinanceSummaryView(data: JSONObject, month: String, show: (Double) -
         PageTitle("Seu dinheiro")
         SimpleRow("Contas e cartões", "Saldo, limite e faturas", "Abrir")
         TextButton(onClick = { onTab("Conta") }, modifier = Modifier.fillMaxWidth()) { Text("Ver contas e cartões") }
-        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         TextButton(onClick = { onTab("Investimentos") }, modifier = Modifier.fillMaxWidth()) { Text("Ver investimentos") }
         TextButton(onClick = { onTab("Lasttro Bank") }, modifier = Modifier.fillMaxWidth()) { Text("Abrir Lasttro Bank") }
         TextButton(onClick = { onTab("Extrato") }, modifier = Modifier.fillMaxWidth()) { Text("Ver extrato do mês") }

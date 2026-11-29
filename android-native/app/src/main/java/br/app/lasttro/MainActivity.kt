@@ -18,9 +18,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.core.view.WindowCompat
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import org.json.JSONArray
@@ -35,6 +39,7 @@ import java.io.ByteArrayOutputStream
 class MainActivity : ComponentActivity() {
     private lateinit var store: SessionStore
     private var token by mutableStateOf<String?>(null)
+    private var darkTheme by mutableStateOf(true)
     private var dashboard by mutableStateOf<JSONObject?>(null)
     private var calendarEvents by mutableStateOf(JSONArray())
     private var deviceEvents by mutableStateOf(JSONArray())
@@ -89,16 +94,35 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         store = SessionStore(this)
         token = store.get("token")
+        darkTheme = store.get("theme") != "light"
         setContent {
-            val colors = darkColorScheme(
+            val colors = if (darkTheme) darkColorScheme(
                 primary = Color(0xFFAD52F5),
-                secondary = Color(0xFFF0B43C),
+                secondary = Color(0xFF58D3B2),
                 background = Color(0xFF101014),
                 surface = Color(0xFF1B1B20),
                 onPrimary = Color(0xFFFFFFFF),
                 onBackground = Color(0xFFF5F3FA),
-                onSurface = Color(0xFFF5F3FA)
+                onSurface = Color(0xFFF5F3FA),
+                onSurfaceVariant = Color(0xFFAAAAB4),
+                outlineVariant = Color(0xFF383842)
+            ) else lightColorScheme(
+                primary = Color(0xFF7835C8),
+                secondary = Color(0xFF087D66),
+                background = Color(0xFFF5F7FB),
+                surface = Color.White,
+                onPrimary = Color.White,
+                onBackground = Color(0xFF172339),
+                onSurface = Color(0xFF172339),
+                onSurfaceVariant = Color(0xFF536077),
+                outlineVariant = Color(0xFFD9E1EC)
             )
+            SideEffect {
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                controller.isAppearanceLightStatusBars = !darkTheme
+                controller.isAppearanceLightNavigationBars = !darkTheme
+            }
+            CompositionLocalProvider(LocalLasttroDarkTheme provides darkTheme) {
             MaterialTheme(colorScheme = colors) {
                 Surface(Modifier.fillMaxSize()) {
                     LasttroRoot(
@@ -123,9 +147,15 @@ class MainActivity : ComponentActivity() {
                         onClearAlerts = ::clearAlerts,
                         onPickPhoto = { photoPicker.launch("image/*") },
                         onRemovePhoto = { mutate("POST", "/api/profile", JSONObject().put("avatar", "")) },
+                        darkTheme = darkTheme,
+                        onThemeChange = { dark ->
+                            darkTheme = dark
+                            store.put("theme", if (dark) "dark" else "light")
+                        },
                         onLogout = ::logout
                     )
                 }
+            }
             }
         }
         handleCallback(intent)

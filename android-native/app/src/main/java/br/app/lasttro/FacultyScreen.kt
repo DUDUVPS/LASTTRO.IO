@@ -34,7 +34,7 @@ fun FacultyScreen(data: JSONObject, onMutation: (String, String, JSONObject?) ->
             if (tasks.isEmpty()) EmptyState("Nenhuma tarefa cadastrada.")
             tasks.sortedWith(compareBy<JSONObject> { it.optString("status") == "concluido" }.thenBy { it.optString("inicio") }).forEach { item ->
                 val done = item.optString("status") == "concluido"
-                HorizontalDivider(color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.08f))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     Checkbox(checked = done, onCheckedChange = { checked ->
                         onMutation("PUT", "/api/trabalhos/${item.optString("id")}", JSONObject().put("status", if (checked) "concluido" else "ativo"))

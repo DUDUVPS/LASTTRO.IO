@@ -16,7 +16,7 @@
       if (label) label.textContent = light ? 'Modo claro' : 'Modo escuro';
     });
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.content = light ? '#f5f7fb' : (location.pathname === '/app' ? '#0d0d0b' : '#050816');
+    if (meta) meta.content = light ? '#f5f7fb' : (location.pathname === '/app' ? '#0d0d0b' : '#0c0d15');
   }
 
   document.addEventListener('DOMContentLoaded', () => {

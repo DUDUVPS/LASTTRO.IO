@@ -65,7 +65,7 @@ fun OverviewScreen(data: JSONObject, googleEvents: JSONArray, deviceEvents: JSON
         Spacer(Modifier.height(6.dp))
         Text(show(summary.optDouble("saldo")), color = Balance, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(18.dp))
-        HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Spacer(Modifier.height(16.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OverviewAmount("↑ Entradas", show(income), Accent, Modifier.weight(1f))
@@ -84,9 +84,9 @@ fun OverviewScreen(data: JSONObject, googleEvents: JSONArray, deviceEvents: JSON
         OverviewStat("DESPESAS", show(expenses), "este mês", Negative, Modifier.weight(1f))
         val goals = data.array("metas")
         OverviewStat("METAS ATIVAS", goals.count { it.optDouble("atual") < it.optDouble("target") }.toString(),
-            "${goals.count { it.optDouble("atual") >= it.optDouble("target") }} concluídas", Color.White, Modifier.weight(1f))
+            "${goals.count { it.optDouble("atual") >= it.optDouble("target") }} concluídas", Balance, Modifier.weight(1f))
         OverviewStat("FACULDADE", data.array("trabalhos").count { it.optString("tipo") != "Estudo" && it.optString("status") != "concluido" }.toString(),
-            "pendentes", Color.White, Modifier.weight(1f))
+            "pendentes", Balance, Modifier.weight(1f))
     }
     Spacer(Modifier.height(14.dp))
     InfoPanel {
@@ -114,7 +114,7 @@ fun OverviewScreen(data: JSONObject, googleEvents: JSONArray, deviceEvents: JSON
         val invoices = data.array("faturas").filter { it.optLong("openCents") > 0 }.sortedBy { it.optString("dueDate") }.take(2)
         if (invoices.isEmpty()) EmptyState("Nenhuma fatura pendente.")
         invoices.forEach { invoice -> SimpleRow("Fatura", "Vence ${invoice.optString("dueDate")}", show(invoice.optLong("openCents") / 100.0)) }
-        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         SimpleRow("Patrimônio", "Contas, Lasttro Bank e investimentos", show(summary.optDouble("patrimonio")), Balance)
     }
 }
@@ -189,12 +189,13 @@ internal fun SimpleRow(title: String, detail: String, trailing: String, trailing
             }
             Text(trailing, color = trailingColor, style = MaterialTheme.typography.bodyMedium)
         }
-        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
 }
 
 @Composable
-fun AccountScreen(data: JSONObject, onPickPhoto: () -> Unit, onRemovePhoto: () -> Unit, onRefresh: () -> Unit, onLogout: () -> Unit) {
+fun AccountScreen(data: JSONObject, onPickPhoto: () -> Unit, onRemovePhoto: () -> Unit,
+                  darkTheme: Boolean, onThemeChange: (Boolean) -> Unit, onRefresh: () -> Unit, onLogout: () -> Unit) {
     val user = data.optJSONObject("user") ?: JSONObject()
     val avatar = user.optString("avatar")
     val context = LocalContext.current
@@ -228,12 +229,21 @@ fun AccountScreen(data: JSONObject, onPickPhoto: () -> Unit, onRemovePhoto: () -
             }
         }
         if (avatar.isNotBlank()) TextButton(onClick = onRemovePhoto) { Text("Remover foto", color = Negative) }
-        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Spacer(Modifier.height(12.dp))
         Text(user.optString("email", ""), style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(8.dp))
         Text("Aplicativo $appVersion", color = Muted)
         Text("Servidor ${data.optJSONObject("version")?.optString("version", "1.0.0")}", color = Muted)
+    }
+    Spacer(Modifier.height(14.dp))
+    InfoPanel {
+        Text("Aparência", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = !darkTheme, onClick = { onThemeChange(false) }, label = { Text("Claro") })
+            FilterChip(selected = darkTheme, onClick = { onThemeChange(true) }, label = { Text("Escuro") })
+        }
     }
     Spacer(Modifier.height(20.dp))
     OutlinedButton(onClick = onRefresh, modifier = Modifier.fillMaxWidth()) {

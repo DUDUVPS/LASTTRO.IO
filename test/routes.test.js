@@ -9,11 +9,17 @@ test('pagina publica fica na raiz e login fica em /app', async () => {
     const home = await fetch(base);
     const app = await fetch(`${base}/app`);
     const theme = await fetch(`${base}/theme.js`);
+    const retirement = await fetch(`${base}/retire-pwa.js`);
     assert.equal(home.status, 200);
-    assert.match(await home.text(), /Lasttro Systems/);
+    const homeHtml = await home.text();
+    assert.match(homeHtml, /Sua vida em ordem, do seu jeito/);
+    assert.doesNotMatch(homeHtml, /Lasttro Systems|manifest\.webmanifest/);
     assert.equal(app.status, 200);
-    assert.match(await app.text(), /id="loginScreen"/);
+    const appHtml = await app.text();
+    assert.match(appHtml, /id="loginScreen"/);
+    assert.doesNotMatch(appHtml, /manifest\.webmanifest/);
     assert.equal(theme.status, 200);
+    assert.equal(retirement.status, 200);
   } finally {
     await new Promise(resolve => server.close(resolve));
   }

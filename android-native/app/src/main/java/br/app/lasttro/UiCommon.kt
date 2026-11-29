@@ -1,6 +1,7 @@
 package br.app.lasttro
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
@@ -19,6 +20,9 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.PieChart
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -40,11 +44,12 @@ import java.util.Locale
 import java.util.GregorianCalendar
 import java.util.Calendar
 
-internal val Positive = Color(0xFF30D881)
-internal val Negative = Color(0xFFFF626C)
-internal val Muted = Color(0xFFAAAAB4)
-internal val Accent = Color(0xFFAD52F5)
-internal val Balance = Color(0xFFF7F7FA)
+internal val LocalLasttroDarkTheme = compositionLocalOf { true }
+internal val Positive: Color @Composable get() = if (LocalLasttroDarkTheme.current) Color(0xFF30D881) else Color(0xFF08794C)
+internal val Negative: Color @Composable get() = if (LocalLasttroDarkTheme.current) Color(0xFFFF626C) else Color(0xFFC73543)
+internal val Muted: Color @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
+internal val Accent: Color @Composable get() = MaterialTheme.colorScheme.primary
+internal val Balance: Color @Composable get() = MaterialTheme.colorScheme.onSurface
 
 internal fun JSONObject.array(name: String): List<JSONObject> {
     val array = optJSONArray(name) ?: return emptyList()
@@ -99,6 +104,7 @@ internal enum class Section(val label: String, val icon: ImageVector) {
     ACCOUNT("Conta", Icons.Default.AccountCircle)
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LasttroRoot(
     signedIn: Boolean,
@@ -122,6 +128,8 @@ fun LasttroRoot(
     onClearAlerts: () -> Unit,
     onPickPhoto: () -> Unit,
     onRemovePhoto: () -> Unit,
+    darkTheme: Boolean,
+    onThemeChange: (Boolean) -> Unit,
     onLogout: () -> Unit
 ) {
     if (!signedIn) {
@@ -132,6 +140,7 @@ fun LasttroRoot(
     var financeTab by remember { mutableStateOf("Resumo") }
     var newTransactionRequest by remember { mutableIntStateOf(0) }
     var valuesVisible by remember { mutableStateOf(true) }
+    var showMore by remember { mutableStateOf(false) }
     val pageScroll = remember(section, financeTab) { androidx.compose.foundation.ScrollState(0) }
     val unread = alerts.objects().count { it.optString("id") !in dismissedAlerts }
     val subtitle = when (section) {
@@ -153,7 +162,8 @@ fun LasttroRoot(
                         Icon(painterResource(R.mipmap.ic_maskable), contentDescription = "Abrir conta", tint = Color.Unspecified, modifier = Modifier.size(30.dp))
                     }
                     Column(Modifier.weight(1f).padding(start = 4.dp)) {
-                        Text(section.label, fontSize = 20.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(if (section == Section.FINANCE && financeTab == "Movimentações") "Lançamentos" else if (section == Section.FINANCE && financeTab == "Planilha") "Orçamento" else section.label,
+                            fontSize = 20.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(subtitle, fontSize = 11.sp, lineHeight = 15.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     if (section == Section.OVERVIEW || section == Section.FINANCE || section == Section.GOALS) {
@@ -173,26 +183,36 @@ fun LasttroRoot(
             }
         },
         bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
-                Section.entries.filter { it != Section.ACCOUNT && it != Section.NOTIFICATIONS }.forEach { item ->
-                    NavigationBarItem(
-                        selected = section == item,
-                        onClick = { section = item },
-                        icon = { Icon(item.icon, contentDescription = null, modifier = Modifier.size(22.dp)) },
-                        colors = NavigationBarItemDefaults.colors(selectedIconColor = Accent,
-                            selectedTextColor = Color.White, indicatorColor = Accent.copy(alpha = 0.18f),
-                            unselectedIconColor = Muted, unselectedTextColor = Muted),
-                        label = { Text(item.label, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                    )
+            Surface(
+                modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                shadowElevation = 12.dp
+            ) {
+                Row(Modifier.fillMaxWidth().height(68.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    BottomNavItem("Início", Icons.Default.Home, section == Section.OVERVIEW, Modifier.weight(1f)) { section = Section.OVERVIEW }
+                    BottomNavItem("Lançamentos", Icons.Default.ReceiptLong,
+                        section == Section.FINANCE && financeTab == "Movimentações", Modifier.weight(1f)) {
+                        financeTab = "Movimentações"; section = Section.FINANCE
+                    }
+                    Column(Modifier.weight(1f).fillMaxHeight().clickable {
+                        financeTab = "Movimentações"; section = Section.FINANCE; newTransactionRequest++
+                    }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                        Box(Modifier.size(42.dp).background(Accent, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Add, contentDescription = "Nova movimentação", tint = Color.White)
+                        }
+                        Text("Novo", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+                    }
+                    BottomNavItem("Orçamento", Icons.Default.PieChart,
+                        section == Section.FINANCE && financeTab == "Planilha", Modifier.weight(1f)) {
+                        financeTab = "Planilha"; section = Section.FINANCE
+                    }
+                    BottomNavItem("Mais", Icons.Default.MoreHoriz,
+                        section !in listOf(Section.OVERVIEW, Section.FINANCE) || (section == Section.FINANCE && financeTab !in listOf("Movimentações", "Planilha")),
+                        Modifier.weight(1f)) { showMore = true }
                 }
             }
-        },
-        floatingActionButton = {
-            if (dashboard != null && section != Section.ACCOUNT && section != Section.NOTIFICATIONS) FloatingActionButton(onClick = {
-                financeTab = "Movimentações"
-                section = Section.FINANCE
-                newTransactionRequest++
-            }, shape = RoundedCornerShape(50)) { Icon(Icons.Default.Add, contentDescription = "Nova movimentação") }
         }
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(pageScroll).padding(horizontal = 16.dp, vertical = 10.dp)) {
@@ -212,10 +232,39 @@ fun LasttroRoot(
                 Section.CALENDAR -> CalendarScreen(dashboard, calendarEvents, deviceEvents, calendarConnected,
                     onConnectCalendar, onConnectDeviceCalendar, onCalendarMonth)
                 Section.NOTIFICATIONS -> NotificationsScreen(alerts, dismissedAlerts, onDismissAlert, onClearAlerts)
-                Section.ACCOUNT -> AccountScreen(dashboard, onPickPhoto, onRemovePhoto, onRefresh, onLogout)
+                Section.ACCOUNT -> AccountScreen(dashboard, onPickPhoto, onRemovePhoto, darkTheme, onThemeChange, onRefresh, onLogout)
             }
-            Spacer(Modifier.height(88.dp))
+            Spacer(Modifier.height(16.dp))
         }
+    }
+    if (showMore) ModalBottomSheet(onDismissRequest = { showMore = false }) {
+        Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+            Text("Mais no Lasttro", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
+            val options = listOf(Section.FINANCE, Section.GOALS, Section.FACULTY, Section.CALENDAR, Section.NOTIFICATIONS, Section.ACCOUNT)
+            options.forEach { item ->
+                ListItem(
+                    headlineContent = { Text(if (item == Section.FINANCE) "Financeiro" else item.label) },
+                    leadingContent = { Icon(item.icon, contentDescription = null) },
+                    modifier = Modifier.clickable {
+                        if (item == Section.FINANCE) financeTab = "Resumo"
+                        section = item
+                        if (item == Section.NOTIFICATIONS) onOpenNotifications()
+                        showMore = false
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BottomNavItem(label: String, icon: ImageVector, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val color = if (selected) Accent else Muted
+    Column(modifier.fillMaxHeight().clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Icon(icon, contentDescription = label, tint = color, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.height(4.dp))
+        Text(label, color = color, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -249,14 +298,14 @@ internal fun InfoPanel(modifier: Modifier = Modifier, content: @Composable Colum
     Surface(
         color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(8.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth().then(modifier)
     ) { Column(Modifier.padding(14.dp), content = content) }
 }
 
 @Composable
 internal fun ProgressTrack(progress: Float, color: Color = Accent) {
-    Box(Modifier.fillMaxWidth().height(6.dp).background(Color(0xFF34343C), RoundedCornerShape(3.dp))) {
+    Box(Modifier.fillMaxWidth().height(6.dp).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(3.dp))) {
         Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).fillMaxHeight().background(color, RoundedCornerShape(3.dp)))
     }
 }
