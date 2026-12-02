@@ -75,16 +75,7 @@ fun CalendarScreen(
     }
     Spacer(Modifier.height(14.dp))
     InfoPanel {
-        Text("AGENDA", color = Muted, style = MaterialTheme.typography.labelMedium)
-        Spacer(Modifier.height(5.dp))
-        PageTitle("Próximos compromissos")
-        val upcoming = events.filter { it.first >= today() }.sortedBy { it.first }.take(5)
-        if (upcoming.isEmpty()) EmptyState("Nenhum compromisso próximo.")
-        upcoming.forEach { (day, title, source) -> SimpleRow(title, source, friendlyDate(day)) }
-    }
-    Spacer(Modifier.height(14.dp))
-    InfoPanel {
-        PageTitle("Eventos de $selectedDate")
+        PageTitle("${friendlyDate(selectedDate)} · ${selectedDate}")
         val selectedEvents = events.filter { it.first == selectedDate }
         if (selectedEvents.isEmpty()) EmptyState("Nenhum compromisso neste dia.")
         selectedEvents.forEach { (_, title, source) -> SimpleRow(title, source, "") }

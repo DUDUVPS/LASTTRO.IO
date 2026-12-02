@@ -48,6 +48,24 @@ test('valores em centavos e datas sao validados sem arredondamento', () => {
   assert.equal(validDate('2026-02-30'), false);
 });
 
+test('faculdade preserva os dados ao mover um item entre colunas', async () => {
+  const created = await request(tokenA, '/api/trabalhos', 'POST', {
+    nome: 'Prova de calculo', tipo: 'Prova', disciplina: 'Calculo',
+    inicio: '2026-12-08', status: 'ativo', anotacao: 'Revisar funcoes'
+  });
+  assert.equal(created.status, 201);
+  const id = created.data.id;
+  for (const status of ['andamento', 'concluido', 'ativo']) {
+    const moved = await request(tokenA, `/api/trabalhos/${id}`, 'PUT', { status });
+    assert.equal(moved.status, 200);
+    assert.equal(moved.data.status, status);
+    assert.equal(moved.data.disciplina, 'Calculo');
+    assert.equal(moved.data.anotacao, 'Revisar funcoes');
+  }
+  assert.equal((await request(tokenB, '/api/trabalhos')).data.some(item => item.id === id), false);
+  assert.equal((await request(tokenA, `/api/trabalhos/${id}`, 'DELETE')).status, 204);
+});
+
 test('fechamento, vencimento e parcelas preservam os centavos', () => {
   assert.equal(invoiceMonthForPurchase('2026-11-20', 20), '2026-11');
   assert.equal(invoiceMonthForPurchase('2026-11-21', 20), '2026-12');

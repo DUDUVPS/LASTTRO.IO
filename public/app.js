@@ -35,8 +35,7 @@ const state = {
   healthKind: 'alimentacao',
   gmailStatus: null,
   gmailMessages: [],
-  authToken: localStorage.getItem('lasttroToken') || '',
-  user: JSON.parse(localStorage.getItem('lasttroUser') || 'null'),
+  user: null,
   valuesHidden: localStorage.getItem('lasttroValuesHidden') === 'true',
   shortcutApplied: false
 };
@@ -167,6 +166,10 @@ function escapeHtml(value) {
   })[char]);
 }
 
+function safeHexColor(value) {
+  return /^#[0-9a-f]{6}$/i.test(String(value || '')) ? value : '#8b6fff';
+}
+
 function transactionStyle(tipo) {
   if (tipo === 'entrada') return { color: 'var(--green)', bg: 'rgba(168,85,247,.12)' };
   if (tipo === 'transferencia' || tipo === 'pagamento_fatura') return { color: 'var(--blue)', bg: 'rgba(74,158,255,.12)' };
@@ -175,7 +178,6 @@ function transactionStyle(tipo) {
 
 async function api(path, options = {}) {
   const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
-  if (state.authToken) headers.Authorization = `Bearer ${state.authToken}`;
 
   const response = await fetch(path, {
     headers,
@@ -199,7 +201,6 @@ async function loadDashboard() {
   state.data = await api('/api/dashboard');
   if (state.data.user) {
     state.user = state.data.user;
-    localStorage.setItem('lasttroUser', JSON.stringify(state.user));
   }
   await loadGmailStatus();
   await loadCalendarEvents();
@@ -272,7 +273,6 @@ async function loadGmailStatus() {
 }
 
 function clearSession() {
-  state.authToken = '';
   state.user = null;
   localStorage.removeItem('lasttroToken');
   localStorage.removeItem('lasttroUser');
@@ -397,7 +397,6 @@ async function saveProfileAvatar(avatar) {
     body: JSON.stringify({ avatar })
   });
   state.user = payload.user;
-  localStorage.setItem('lasttroUser', JSON.stringify(state.user));
   renderAccountUser();
 }
 
@@ -463,16 +462,14 @@ async function importBackup(event) {
 }
 
 async function initAuth() {
-  if (!state.authToken) {
-    showLogin('');
-    return;
-  }
-
-  showApp();
+  localStorage.removeItem('lasttroToken');
+  localStorage.removeItem('lasttroUser');
   try {
     await loadDashboard();
+    showApp();
   } catch (error) {
     console.error(error);
+    showLogin('');
   }
 }
 
@@ -1472,7 +1469,6 @@ function renderFinancePrimaryAction() {
   const actions = {
     account: { modal: 'account', label: 'Banco', icon: 'fa-credit-card' },
     movements: { modal: 'transaction', label: 'Transacao', icon: 'fa-plus' },
-    sheet: { modal: 'transaction', label: 'Transação', icon: 'fa-plus' },
     investments: { modal: 'investment', label: 'Investimento', icon: 'fa-chart-line' },
     bank: { modal: 'bankDeposit', label: 'Guardar', icon: 'fa-arrow-down' },
   };
@@ -1762,7 +1758,7 @@ function goalProgress(goal) {
 
 function goalValue(goal, value) {
   const item = normalizeGoalItem(goal);
-  return item.tipo === 'dinheiro' ? formatMoney(value) : `${Number(value || 0)} ${item.unidade}`;
+  return item.tipo === 'dinheiro' ? formatMoney(value) : `${Number(value || 0)} ${escapeHtml(item.unidade)}`;
 }
 
 function goalTypeLabel(tipo) {
@@ -1963,8 +1959,8 @@ function healthItemTemplate(item) {
         ${item.observacao ? `<span class="card-note">${escapeHtml(item.observacao)}</span>` : ''}
       </div>
       <span class="badge">${item.status === 'feito' ? 'Feito' : 'Aberto'}</span>
-      <button class="delete-button" data-edit-health="${item.id}" aria-label="Editar registro"><i class="fa-regular fa-pen-to-square"></i></button>
-      <button class="delete-button" data-delete="saude" data-id="${item.id}" aria-label="Excluir registro"><i class="fa-regular fa-trash-can"></i></button>
+      <button class="delete-button" data-edit-health="${escapeHtml(item.id)}" aria-label="Editar registro"><i class="fa-regular fa-pen-to-square"></i></button>
+      <button class="delete-button" data-delete="saude" data-id="${escapeHtml(item.id)}" aria-label="Excluir registro"><i class="fa-regular fa-trash-can"></i></button>
     </article>
   `;
 }
@@ -2049,7 +2045,7 @@ function shoppingCardTemplate(item) {
         <small>${formatMoney(item.valor)}${item.vencimento ? ` - ${escapeHtml(item.vencimento)}` : ''}</small>
         ${checklistTotal ? `<small>${checklistDone}/${checklistTotal} itens marcados</small>` : ''}
       </div>
-      <button class="primary-button" type="button" data-complete-shopping="${item.id}"><i class="fa-solid fa-cart-shopping"></i><span>Comprado</span></button>
+      <button class="primary-button" type="button" data-complete-shopping="${escapeHtml(item.id)}"><i class="fa-solid fa-cart-shopping"></i><span>Comprado</span></button>
     </article>
   `;
 }
@@ -2115,9 +2111,9 @@ function billCardTemplate(item) {
       </div>
       <div class="bill-actions">
         ${barcode ? `<button class="icon-button" data-copy-bill="${escapeHtml(barcode)}" aria-label="Copiar linha digitavel"><i class="fa-regular fa-copy"></i></button>` : ''}
-        <button class="icon-button" data-edit-home="${item.id}" aria-label="Editar boleto"><i class="fa-regular fa-pen-to-square"></i></button>
-        ${item.status !== 'feito' ? `<button class="pill-button" data-pay-bill="${item.id}"><i class="fa-solid fa-check"></i><span>Pagar</span></button>` : ''}
-        <button class="delete-button" data-delete="casa" data-id="${item.id}" aria-label="Excluir boleto"><i class="fa-regular fa-trash-can"></i></button>
+        <button class="icon-button" data-edit-home="${escapeHtml(item.id)}" aria-label="Editar boleto"><i class="fa-regular fa-pen-to-square"></i></button>
+        ${item.status !== 'feito' ? `<button class="pill-button" data-pay-bill="${escapeHtml(item.id)}"><i class="fa-solid fa-check"></i><span>Pagar</span></button>` : ''}
+        <button class="delete-button" data-delete="casa" data-id="${escapeHtml(item.id)}" aria-label="Excluir boleto"><i class="fa-regular fa-trash-can"></i></button>
       </div>
     </article>
   `;
@@ -2186,7 +2182,7 @@ function homeItemTemplate(item) {
   const checklist = item.tipo === 'compra' && Array.isArray(item.itensCompra) && item.itensCompra.length
     ? `<div class="home-checklist">${item.itensCompra.map((entry, index) => `
         <label>
-          <input type="checkbox" data-toggle-home-item="${item.id}" data-item-index="${index}" ${entry.feito ? 'checked' : ''}>
+          <input type="checkbox" data-toggle-home-item="${escapeHtml(item.id)}" data-item-index="${index}" ${entry.feito ? 'checked' : ''}>
           <span>${escapeHtml(entry.nome)}</span>
         </label>
       `).join('')}</div>`
@@ -2199,8 +2195,8 @@ function homeItemTemplate(item) {
         <small>${meta}</small>
       </div>
       <div class="item-actions">
-        <button class="icon-button" data-edit-home="${item.id}" aria-label="Editar item da casa"><i class="fa-regular fa-pen-to-square"></i></button>
-        <button class="delete-button" data-delete="casa" data-id="${item.id}" aria-label="Excluir item da casa"><i class="fa-regular fa-trash-can"></i></button>
+        <button class="icon-button" data-edit-home="${escapeHtml(item.id)}" aria-label="Editar item da casa"><i class="fa-regular fa-pen-to-square"></i></button>
+        <button class="delete-button" data-delete="casa" data-id="${escapeHtml(item.id)}" aria-label="Excluir item da casa"><i class="fa-regular fa-trash-can"></i></button>
       </div>
       ${item.observacao ? `<p>${escapeHtml(item.observacao)}</p>` : ''}
       ${checklist}
@@ -2327,7 +2323,7 @@ function goalMiniTemplate(goal) {
   return `
     <div class="mini-item">
       <div class="mini-top"><strong>${escapeHtml(item.nome)}</strong><span>${pct}%</span></div>
-      <div class="bar"><span style="width:${pct}%;background:${item.cor}"></span></div>
+      <div class="bar"><span style="width:${pct}%;background:${safeHexColor(item.cor)}"></span></div>
       <div class="mini-sub">${goalValue(item, item.atual)} de ${goalValue(item, item.target)}</div>
     </div>
   `;
@@ -2384,8 +2380,8 @@ function transactionCardTemplate(item) {
         <span class="card-note">${note}${recurring}</span>
       </div>
       <div class="card-value" style="color:${style.color}">${item.val > 0 ? '+' : '-'}${formatMoney(Math.abs(item.val))}</div>
-      <button class="delete-button" data-duplicate-transaction="${item.id}" aria-label="Duplicar transacao"><i class="fa-regular fa-copy"></i></button>
-      <button class="delete-button" data-delete="transacoes" data-id="${item.id}" aria-label="Excluir transacao"><i class="fa-regular fa-trash-can"></i></button>
+      <button class="delete-button" data-duplicate-transaction="${escapeHtml(item.id)}" aria-label="Duplicar transacao"><i class="fa-regular fa-copy"></i></button>
+      <button class="delete-button" data-delete="transacoes" data-id="${escapeHtml(item.id)}" aria-label="Excluir transacao"><i class="fa-regular fa-trash-can"></i></button>
     </article>
   `;
 }
@@ -2676,8 +2672,8 @@ function accountGroupTemplate(group) {
           <small>${escapeHtml(detail)}</small>
         </div>
         <div class="bank-card-actions">
-          <button class="delete-button" data-edit-account="${editId}" aria-label="Editar banco"><i class="fa-regular fa-pen-to-square"></i></button>
-          <button class="delete-button" data-delete="contas-cartoes" data-id="${ids[0]?.id || ''}" aria-label="Excluir item"><i class="fa-regular fa-trash-can"></i></button>
+          <button class="delete-button" data-edit-account="${escapeHtml(editId)}" aria-label="Editar banco"><i class="fa-regular fa-pen-to-square"></i></button>
+          <button class="delete-button" data-delete="contas-cartoes" data-id="${escapeHtml(ids[0]?.id || '')}" aria-label="Excluir item"><i class="fa-regular fa-trash-can"></i></button>
         </div>
       </div>
       <div class="bank-card-section debit">
@@ -2780,7 +2776,7 @@ function investmentCardTemplate(item) {
           <strong>${escapeHtml(item.nome)}</strong>
           <span>${escapeHtml(item.tipo)} · ${escapeHtml(item.data)}</span>
         </div>
-        <button class="delete-button" data-delete="investimentos" data-id="${item.id}" aria-label="Excluir investimento"><i class="fa-regular fa-trash-can"></i></button>
+        <button class="delete-button" data-delete="investimentos" data-id="${escapeHtml(item.id)}" aria-label="Excluir investimento"><i class="fa-regular fa-trash-can"></i></button>
       </div>
       <div class="investment-amount blue">${formatMoney(item.valor)}</div>
       <div class="investment-meta">
@@ -2802,7 +2798,7 @@ function bankWithdrawalTemplate(item) {
         <span class="card-note">${isOpen ? 'Em aberto no Lastro Bank' : `Devolvido em ${escapeHtml(item.dataDevolucao || '')}`}</span>
       </div>
       <span class="badge">${isOpen ? 'Aberto' : 'Devolvido'}</span>
-      ${isOpen ? `<button class="pill-button" data-bank-return="${item.id}"><i class="fa-solid fa-rotate-left"></i><span>Devolver</span></button>` : '<span></span>'}
+      ${isOpen ? `<button class="pill-button" data-bank-return="${escapeHtml(item.id)}"><i class="fa-solid fa-rotate-left"></i><span>Devolver</span></button>` : '<span></span>'}
     </article>
   `;
 }
@@ -2813,16 +2809,16 @@ function goalCardTemplate(goal) {
   const remaining = Math.max(0, Number(item.target || 0) - Number(item.atual || 0));
   return `
     <article class="list-card">
-      <div class="card-icon" style="background:${item.cor}22;color:${item.cor}"><i class="fa-regular fa-circle-dot"></i></div>
+      <div class="card-icon" style="background:${safeHexColor(item.cor)}22;color:${safeHexColor(item.cor)}"><i class="fa-regular fa-circle-dot"></i></div>
       <div class="card-main">
         <strong>${escapeHtml(item.nome)}</strong>
         <span>${goalValue(item, item.atual)} de ${goalValue(item, item.target)} - ${escapeHtml(item.deadline)}</span>
         <span class="card-note">${escapeHtml(goalTypeLabel(item.tipo))} - falta ${goalValue(item, remaining)}${item.descricao ? ` - ${escapeHtml(item.descricao)}` : ''}</span>
-        <div class="bar" style="margin-top:8px"><span style="width:${pct}%;background:${item.cor}"></span></div>
+        <div class="bar" style="margin-top:8px"><span style="width:${pct}%;background:${safeHexColor(item.cor)}"></span></div>
       </div>
       <span class="badge">${pct}%</span>
-      <button class="delete-button" data-edit-goal="${item.id}" aria-label="Editar meta"><i class="fa-regular fa-pen-to-square"></i></button>
-      <button class="delete-button" data-delete="metas" data-id="${item.id}" aria-label="Excluir meta"><i class="fa-regular fa-trash-can"></i></button>
+      <button class="delete-button" data-edit-goal="${escapeHtml(item.id)}" aria-label="Editar meta"><i class="fa-regular fa-pen-to-square"></i></button>
+      <button class="delete-button" data-delete="metas" data-id="${escapeHtml(item.id)}" aria-label="Excluir meta"><i class="fa-regular fa-trash-can"></i></button>
     </article>
   `;
 }
@@ -2831,15 +2827,15 @@ function workCardTemplate(work) {
   const kind = academicKind(item);
   const icon = kind === 'prova' ? 'fa-file-pen' : kind === 'anotacao' ? 'fa-note-sticky' : 'fa-list-check';
   return `
-    <article class="work-card" draggable="true" data-work-id="${item.id}">
+    <article class="work-card" draggable="true" data-work-id="${escapeHtml(item.id)}">
       <div class="work-card-head">
         <div class="work-card-title">
           <strong>${escapeHtml(item.nome)}</strong>
           <span>${escapeHtml(item.disciplina || 'Sem materia')} · ${escapeHtml(item.inicio)}</span>
         </div>
         <div class="account-actions">
-          <button class="delete-button" data-edit-work="${item.id}" aria-label="Editar item"><i class="fa-regular fa-pen-to-square"></i></button>
-          <button class="delete-button" data-delete="trabalhos" data-id="${item.id}" aria-label="Excluir item"><i class="fa-regular fa-trash-can"></i></button>
+          <button class="delete-button" data-edit-work="${escapeHtml(item.id)}" aria-label="Editar item"><i class="fa-regular fa-pen-to-square"></i></button>
+          <button class="delete-button" data-delete="trabalhos" data-id="${escapeHtml(item.id)}" aria-label="Excluir item"><i class="fa-regular fa-trash-can"></i></button>
         </div>
       </div>
       <div class="work-money"><i class="fa-solid ${icon}"></i>${escapeHtml(item.tipo)}</div>
@@ -2862,8 +2858,8 @@ function studyCardTemplate(work) {
           <span>${escapeHtml(item.inicio || 'Sem data')}</span>
         </div>
         <div class="account-actions">
-          <button class="delete-button" data-edit-work="${item.id}" aria-label="Editar estudo"><i class="fa-regular fa-pen-to-square"></i></button>
-          <button class="delete-button" data-delete="trabalhos" data-id="${item.id}" aria-label="Excluir estudo"><i class="fa-regular fa-trash-can"></i></button>
+          <button class="delete-button" data-edit-work="${escapeHtml(item.id)}" aria-label="Editar estudo"><i class="fa-regular fa-pen-to-square"></i></button>
+          <button class="delete-button" data-delete="trabalhos" data-id="${escapeHtml(item.id)}" aria-label="Excluir estudo"><i class="fa-regular fa-trash-can"></i></button>
         </div>
       </div>
       <div class="study-card-meta">
@@ -2900,6 +2896,7 @@ function setPage(page, options = {}) {
 }
 
 function setFinanceTab(tabName) {
+  if (tabName === 'sheet') tabName = 'account';
   state.financeTab = tabName;
   qsa('.finance-tab').forEach(button => button.classList.toggle('active', button.dataset.financeTab === tabName));
   qsa('.finance-panel').forEach(panel => panel.classList.toggle('active', panel.id === `finance-tab-${tabName}`));
@@ -2909,7 +2906,8 @@ function setFinanceTab(tabName) {
 
 function syncMobileNav() {
   const active = state.page === 'overview' ? 'overview'
-    : state.page === 'finance' && ['movements', 'sheet'].includes(state.financeTab) ? state.financeTab
+    : state.page === 'calendar' ? 'calendar'
+    : state.page === 'finance' && state.financeTab === 'movements' ? 'movements'
       : 'more';
   qsa('[data-mobile-nav]').forEach(button => {
     const selected = button.dataset.mobileNav === active;
@@ -3890,8 +3888,9 @@ function bindEvents() {
       return;
     }
     if (target === 'overview') return setPage('overview');
+    if (target === 'calendar') return setPage('calendar');
     setPage('finance');
-    setFinanceTab(target === 'sheet' ? 'sheet' : 'movements');
+    setFinanceTab('movements');
     if (target === 'new') openModal('transaction');
   }));
   qs('#profilePhotoInput')?.addEventListener('change', changeProfilePhoto);

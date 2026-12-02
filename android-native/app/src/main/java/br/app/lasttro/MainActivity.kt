@@ -10,9 +10,12 @@ import android.os.Bundle
 import android.provider.CalendarContract
 import android.util.Base64
 import android.os.Build
+import android.widget.Toast
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
@@ -36,9 +39,15 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 import java.io.ByteArrayOutputStream
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     private lateinit var store: SessionStore
     private var token by mutableStateOf<String?>(null)
+    private var biometricEnabled by mutableStateOf(false)
+    private var appUnlocked by mutableStateOf(true)
+    private var biometricError by mutableStateOf<String?>(null)
+    private lateinit var biometricPrompt: BiometricPrompt
+    private var biometricAction: (() -> Unit)? = null
+    private var promptActive = false
     private var darkTheme by mutableStateOf(true)
     private var dashboard by mutableStateOf<JSONObject?>(null)
     private var calendarEvents by mutableStateOf(JSONArray())
@@ -98,7 +107,30 @@ class MainActivity : ComponentActivity() {
         store = SessionStore(this)
         MobilePush.ensureChannel(this)
         token = store.get("token")
+        biometricEnabled = store.get("biometricLock") == "true"
+        appUnlocked = token == null || !biometricEnabled
         darkTheme = store.get("theme") != "light"
+        biometricPrompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this), object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                promptActive = false
+                biometricError = null
+                val action = biometricAction
+                biometricAction = null
+                if (action != null) action() else {
+                    appUnlocked = true
+                    if (dashboard == null) loadDashboard()
+                }
+            }
+
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                promptActive = false
+                biometricAction = null
+                if (errorCode != BiometricPrompt.ERROR_USER_CANCELED && errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON) {
+                    biometricError = errString.toString()
+                }
+            }
+        })
+        if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
         setContent {
             val colors = if (darkTheme) darkColorScheme(
                 primary = Color(0xFFAD52F5),
@@ -131,6 +163,9 @@ class MainActivity : ComponentActivity() {
                 Surface(Modifier.fillMaxSize()) {
                     LasttroRoot(
                         signedIn = token != null,
+                        locked = token != null && !appUnlocked,
+                        biometricEnabled = biometricEnabled,
+                        biometricError = biometricError,
                         dashboard = dashboard,
                         calendarEvents = calendarEvents,
                         deviceEvents = deviceEvents,
@@ -140,8 +175,10 @@ class MainActivity : ComponentActivity() {
                         loading = loading,
                         error = error,
                         onLogin = ::beginLogin,
+                        onUnlock = { authenticate() },
+                        onBiometricChange = ::changeBiometricLock,
                         onRefresh = ::loadDashboard,
-                        onMutation = ::mutate,
+                        onMutation = MutationActions(::mutate),
                         onConnectCalendar = ::connectCalendar,
                         onCalendarMonth = ::loadCalendarMonth,
                         onConnectDeviceCalendar = ::connectDeviceCalendar,
@@ -163,7 +200,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         handleCallback(intent)
-        if (token != null) loadDashboard()
+        if (token != null && appUnlocked) loadDashboard()
         if (token != null) requestNotificationsOnce()
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED) {
             loadDeviceCalendarMonth(selectedCalendarMonth)
@@ -174,6 +211,45 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleCallback(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (token != null && biometricEnabled && !appUnlocked) window.decorView.post { authenticate() }
+    }
+
+    override fun onStop() {
+        if (token != null && biometricEnabled) appUnlocked = false
+        super.onStop()
+    }
+
+    private fun authenticators(): Int = if (Build.VERSION.SDK_INT >= 30) {
+        BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+    } else BiometricManager.Authenticators.BIOMETRIC_STRONG
+
+    private fun authenticate(onSuccess: (() -> Unit)? = null) {
+        if (promptActive) return
+        if (BiometricManager.from(this).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) != BiometricManager.BIOMETRIC_SUCCESS) {
+            biometricError = "Cadastre uma digital nas configuracoes do celular."
+            return
+        }
+        biometricError = null
+        biometricAction = onSuccess
+        val promptInfo = BiometricPrompt.PromptInfo.Builder()
+            .setTitle("Desbloquear Lasttro")
+            .setAllowedAuthenticators(authenticators())
+            .apply { if (Build.VERSION.SDK_INT < 30) setNegativeButtonText("Cancelar") }
+            .build()
+        promptActive = true
+        biometricPrompt.authenticate(promptInfo)
+    }
+
+    private fun changeBiometricLock(enabled: Boolean) {
+        authenticate {
+            store.put("biometricLock", enabled.toString())
+            biometricEnabled = enabled
+            appUnlocked = true
+        }
     }
 
     private fun beginLogin() {
@@ -209,6 +285,7 @@ class MainActivity : ComponentActivity() {
                 store.clear("pendingVerifier")
                 runOnUiThread {
                     token = sessionToken
+                    appUnlocked = true
                     error = null
                     loadDashboard()
                     requestNotificationsOnce()
@@ -261,8 +338,8 @@ class MainActivity : ComponentActivity() {
         }.start()
     }
 
-    private fun mutate(method: String, path: String, body: JSONObject?) {
-        val currentToken = token ?: return
+    private fun mutate(method: String, path: String, body: JSONObject?, onResult: ((Boolean) -> Unit)? = null) {
+        val currentToken = token ?: run { onResult?.invoke(false); return }
         loading = true
         Thread {
             try {
@@ -272,11 +349,17 @@ class MainActivity : ComponentActivity() {
                     "DELETE" -> ApiClient.delete(path, currentToken)
                     else -> throw IllegalArgumentException("Metodo invalido")
                 }
-                runOnUiThread { loadDashboard() }
+                runOnUiThread {
+                    onResult?.invoke(true)
+                    loadDashboard()
+                }
             } catch (cause: Exception) {
                 runOnUiThread {
                     loading = false
-                    error = cause.message ?: "Nao foi possivel salvar."
+                    val message = cause.message ?: "Nao foi possivel salvar."
+                    error = message
+                    Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                    onResult?.invoke(false)
                 }
             }
         }.start()
@@ -363,6 +446,7 @@ class MainActivity : ComponentActivity() {
         store.clear("fid")
         dashboard = null
         token = null
+        appUnlocked = true
         alerts = JSONArray()
         if (currentToken != null) Thread {
             try { ApiClient.post("/api/logout", JSONObject().put("fid", fid ?: ""), currentToken) } catch (_: Exception) { }

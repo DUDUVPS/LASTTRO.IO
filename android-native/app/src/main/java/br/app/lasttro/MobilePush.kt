@@ -12,7 +12,7 @@ import android.os.Build
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.google.firebase.FirebaseApp
-import com.google.firebase.installations.FirebaseInstallations
+import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import org.json.JSONObject
@@ -24,10 +24,9 @@ internal object MobilePush {
 
     fun register(context: Context) {
         if (!available(context) || !notificationsAllowed(context)) return
-        FirebaseInstallations.getInstance().id.addOnSuccessListener { fid ->
-            registerFid(context, fid)
-        }.addOnFailureListener { error ->
-            Log.w("LasttroPush", "Firebase nao registrou este aparelho", error)
+        FirebaseMessaging.getInstance().register().addOnFailureListener { error ->
+            Log.w("LasttroPush", "FCM nao registrou este aparelho", error)
+            NativeAlerts.schedule(context)
         }
     }
 

@@ -1,4 +1,6 @@
 (() => {
+  localStorage.removeItem('lasttroToken');
+  localStorage.removeItem('lasttroUser');
   const key = 'lasttroTheme';
   const root = document.documentElement;
   const saved = localStorage.getItem(key);

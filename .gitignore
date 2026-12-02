@@ -16,3 +16,5 @@ android-native/app/build/
 android-native/local.properties
 android-native/app/google-services.json
 firebase-service-account*.json
+*firebase-adminsdk*.json
+*service-account*.json

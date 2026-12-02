@@ -25,6 +25,7 @@ internal fun renderStatementPdf(output: OutputStream, month: String, data: JSONO
     val black = Color.rgb(28, 29, 37)
     val gray = Color.rgb(99, 101, 116)
     val purple = Color.rgb(124, 69, 224)
+    val transferColor = Color.rgb(14, 129, 143)
     var pageNumber = 0
     var page: PdfDocument.Page? = null
     var canvas: Canvas? = null
@@ -79,19 +80,26 @@ internal fun renderStatementPdf(output: OutputStream, month: String, data: JSONO
         if (rows.isEmpty()) text("Nenhuma movimentação neste período.", 42f, y + 8f, 11f, gray)
         rows.forEach { item ->
             if (y > 765f) { closePage(); startPage() }
+            val transfer = item.optString("tipo") == "transferencia"
             val name = item.optString("nome").take(46)
             val category = item.optString("cat").take(48)
             val amount = if (item.optString("tipo") in listOf("transferencia", "pagamento_fatura"))
                 money(item.optLong("amountCents") / 100.0) else money(item.optDouble("val"))
             text(item.optString("data"), 42f, y, 9f)
             text(name, 125f, y, 10f, black, true)
-            text(amount, 466f, y, 9f, if (item.optString("tipo") == "saida") Color.rgb(196, 51, 73) else black)
+            text(amount, 466f, y, 9f, when {
+                transfer -> transferColor
+                item.optString("tipo") == "saida" -> Color.rgb(196, 51, 73)
+                else -> black
+            })
             val detail = when (item.optString("tipo")) {
-                "transferencia" -> "Transferência entre contas"
                 "pagamento_fatura" -> "Pagamento de fatura (não é nova despesa)"
                 else -> category
             }
-            text(detail, 125f, y + 13f, 8f, gray)
+            if (transfer) {
+                text("↔", 125f, y + 13f, 10f, transferColor, true)
+                text("Transferência entre contas", 139f, y + 13f, 8f, transferColor)
+            } else text(detail, 125f, y + 13f, 8f, gray)
             y += 34f
             line(y - 9f)
         }

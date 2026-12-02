@@ -64,6 +64,7 @@ const initialData = {
 };
 
 const sessions = new Map();
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 let mysqlPool = null;
 let mysqlReady = false;
 let mutationQueue = Promise.resolve();
@@ -181,20 +182,51 @@ function hashPassword(password) {
 
 function getBearerToken(req) {
   const header = req.headers.authorization || '';
-  if (header.startsWith('Bearer ')) return header.slice(7);
-  try {
-    return new URL(req.url, 'http://localhost').searchParams.get('token') || '';
-  } catch {
-    return '';
-  }
+  return header.startsWith('Bearer ') ? header.slice(7) : '';
+}
+
+function getCookieToken(req) {
+  return String(req.headers.cookie || '').split(';').map(part => part.trim())
+    .find(part => part.startsWith('lasttroSession='))?.slice('lasttroSession='.length) || '';
+}
+
+function getSessionToken(req) {
+  return getBearerToken(req) || getCookieToken(req);
+}
+
+function cookieSecure(req) {
+  const host = String(req.headers.host || '').split(':')[0];
+  return !['localhost', '127.0.0.1', '[::1]'].includes(host) || getBaseUrl(req).startsWith('https://');
+}
+
+function sessionCookie(req, token) {
+  const secure = cookieSecure(req) ? '; Secure' : '';
+  return `lasttroSession=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${token ? SESSION_TTL_MS / 1000 : 0}${secure}`;
+}
+
+function oauthCookie(req, nonce) {
+  const secure = cookieSecure(req) ? '; Secure' : '';
+  return `lasttroOauth=${nonce}; HttpOnly; SameSite=Lax; Path=/api/auth/google/callback; Max-Age=${nonce ? 600 : 0}${secure}`;
+}
+
+function getOauthCookie(req) {
+  return String(req.headers.cookie || '').split(';').map(part => part.trim())
+    .find(part => part.startsWith('lasttroOauth='))?.slice('lasttroOauth='.length) || '';
 }
 
 function isAuthenticated(req) {
-  return sessions.has(getBearerToken(req));
+  return Boolean(getSessionUser(req));
 }
 
 function getSessionUser(req) {
-  return sessions.get(getBearerToken(req));
+  const token = getSessionToken(req);
+  const session = sessions.get(token);
+  if (!session) return null;
+  if (session.expiresAt <= Date.now()) {
+    sessions.delete(token);
+    return null;
+  }
+  return session.email;
 }
 
 function blankUserData() {
@@ -339,8 +371,8 @@ async function runScheduledPush() {
 }
 
 function createSession(email) {
-  const token = crypto.randomUUID();
-  sessions.set(token, email);
+  const token = crypto.randomBytes(32).toString('base64url');
+  sessions.set(token, { email, expiresAt: Date.now() + SESSION_TTL_MS });
   return token;
 }
 
@@ -355,20 +387,25 @@ function signValue(value) {
 }
 
 function createOauthState(extra = {}) {
+  const nonce = crypto.randomUUID();
   const payload = Buffer.from(JSON.stringify({
-    nonce: crypto.randomUUID(),
+    nonce,
     createdAt: Date.now(),
     ...extra
   })).toString('base64url');
-  return `${payload}.${signValue(payload)}`;
+  return { value: `${payload}.${signValue(payload)}`, nonce };
 }
 
 function verifyOauthState(state) {
   const [payload, signature] = String(state || '').split('.');
-  if (!payload || !signature || signature !== signValue(payload)) return null;
+  if (!payload || !signature) return null;
+  const actual = Buffer.from(signature);
+  const expected = Buffer.from(signValue(payload));
+  if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) return null;
   try {
     const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-    return Date.now() - Number(data.createdAt || 0) < 10 * 60 * 1000 ? data : null;
+    const age = Date.now() - Number(data.createdAt || 0);
+    return age >= 0 && age < 10 * 60 * 1000 ? data : null;
   } catch {
     return null;
   }
@@ -382,7 +419,8 @@ async function postForm(url, data) {
   const response = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: querystring.stringify(data)
+    body: querystring.stringify(data),
+    signal: AbortSignal.timeout(15_000)
   });
   const payload = await response.json();
   if (!response.ok) throw new Error(payload.error_description || payload.error || 'Falha no Google OAuth');
@@ -391,27 +429,12 @@ async function postForm(url, data) {
 
 async function getGoogleProfile(accessToken) {
   const response = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-    headers: { Authorization: `Bearer ${accessToken}` }
+    headers: { Authorization: `Bearer ${accessToken}` },
+    signal: AbortSignal.timeout(15_000)
   });
   const payload = await response.json();
   if (!response.ok) throw new Error(payload.error_description || payload.error || 'Falha ao buscar perfil Google');
   return payload;
-}
-
-function googleCallbackHtml(payload) {
-  const json = JSON.stringify(payload).replace(/</g, '\\u003c');
-  return `<!doctype html>
-<html lang="pt-BR">
-<head><meta charset="utf-8"><title>LASTTRO</title></head>
-<body>
-  <script>
-    const payload = ${json};
-    localStorage.setItem('lasttroToken', payload.token);
-    localStorage.setItem('lasttroUser', JSON.stringify(payload.user));
-    location.replace('/app');
-  </script>
-</body>
-</html>`;
 }
 
 function normalizeTransaction(item) {
@@ -473,6 +496,7 @@ async function gmailRequest(user, endpoint, options = {}) {
   const token = await refreshGmailAccessToken(user);
   const response = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/${endpoint}`, {
     ...options,
+    signal: AbortSignal.timeout(15_000),
     headers: {
       Authorization: `Bearer ${token}`,
       'Content-Type': 'application/json',
@@ -777,13 +801,14 @@ async function handleApi(req, res, pathname) {
     const challenge = requestUrl.searchParams.get('challenge');
     if (mobile && !mobileAuth.validChallenge(challenge)) return send(res, 400, { error: 'Desafio de login invalido.' });
     const state = createOauthState(mobile ? { mode: 'mobile', challenge } : {});
+    if (!mobile) res.setHeader('Set-Cookie', oauthCookie(req, state.nonce));
     const redirectUri = `${getBaseUrl(req)}/api/auth/google/callback`;
     const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
     url.searchParams.set('client_id', GOOGLE_CLIENT_ID);
     url.searchParams.set('redirect_uri', redirectUri);
     url.searchParams.set('response_type', 'code');
     url.searchParams.set('scope', 'openid email profile');
-    url.searchParams.set('state', state);
+    url.searchParams.set('state', state.value);
     url.searchParams.set('prompt', 'select_account');
     res.writeHead(302, { Location: url.toString() });
     return res.end();
@@ -797,6 +822,10 @@ async function handleApi(req, res, pathname) {
     if (!code || !stateData) {
       return sendHtml(res, 400, 'Login Google invalido.');
     }
+    if (stateData.mode !== 'mobile' && !stateData.native) {
+      if (getOauthCookie(req) !== stateData.nonce) return sendHtml(res, 400, 'Login Google invalido.');
+      res.setHeader('Set-Cookie', oauthCookie(req, ''));
+    }
 
     const redirectUri = `${getBaseUrl(req)}/api/auth/google/callback`;
     const tokenPayload = await postForm('https://oauth2.googleapis.com/token', {
@@ -808,7 +837,7 @@ async function handleApi(req, res, pathname) {
     });
     const profile = await getGoogleProfile(tokenPayload.access_token);
     const email = normalizeEmail(profile.email);
-    if (!email || profile.email_verified === false) return sendHtml(res, 401, 'Email Google nao verificado.');
+    if (!email || profile.email_verified !== true) return sendHtml(res, 401, 'Email Google nao verificado.');
 
     if (stateData.mode === 'gmail' || stateData.mode === 'calendar') {
       const sessionEmail = normalizeEmail(stateData.email);
@@ -827,7 +856,8 @@ async function handleApi(req, res, pathname) {
         res.writeHead(302, { Location: 'lasttro://auth?calendar=connected', 'Cache-Control': 'no-store' });
         return res.end();
       }
-      return sendHtml(res, 200, `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Google conectado</title></head><body><script>location.replace("/app?${service}=connected")</script></body></html>`);
+      res.writeHead(302, { Location: `/app?${service}=connected`, 'Cache-Control': 'no-store' });
+      return res.end();
     }
 
     let user = db.auth.users.find(item => item.email === email);
@@ -848,7 +878,9 @@ async function handleApi(req, res, pathname) {
     }
 
     const token = createSession(user.email);
-    return sendHtml(res, 200, googleCallbackHtml({ token, user: publicUser(user) }));
+    res.setHeader('Set-Cookie', sessionCookie(req, token));
+    res.writeHead(302, { Location: '/app', 'Cache-Control': 'no-store' });
+    return res.end();
   }
 
   if (req.method === 'POST' && pathname === '/api/auth/mobile/exchange') {
@@ -876,7 +908,8 @@ async function handleApi(req, res, pathname) {
         if (user.fcmDevices.length !== before) await writeDb(db);
       }
     }
-    sessions.delete(getBearerToken(req));
+    sessions.delete(getSessionToken(req));
+    res.setHeader('Set-Cookie', sessionCookie(req, ''));
     return send(res, 204, '');
   }
 
@@ -886,13 +919,14 @@ async function handleApi(req, res, pathname) {
       return send(res, 500, { error: 'Google OAuth nao configurado no servidor' });
     }
     const state = createOauthState({ mode: 'gmail', email: getSessionUser(req) });
+    res.setHeader('Set-Cookie', oauthCookie(req, state.nonce));
     const redirectUri = `${getBaseUrl(req)}/api/auth/google/callback`;
     const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
     url.searchParams.set('client_id', GOOGLE_CLIENT_ID);
     url.searchParams.set('redirect_uri', redirectUri);
     url.searchParams.set('response_type', 'code');
     url.searchParams.set('scope', 'openid email profile https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send');
-    url.searchParams.set('state', state);
+    url.searchParams.set('state', state.value);
     url.searchParams.set('access_type', 'offline');
     url.searchParams.set('prompt', 'consent');
     if (pathname === '/api/auth/gmail-url') return send(res, 200, { url: url.toString() });
@@ -905,12 +939,15 @@ async function handleApi(req, res, pathname) {
     if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) return send(res, 500, { error: 'Google OAuth nao configurado no servidor' });
     const requestUrl = new URL(req.url, getBaseUrl(req));
     const state = createOauthState({ mode: 'calendar', email: getSessionUser(req), native: requestUrl.searchParams.get('mobile') === '1' });
+    if (requestUrl.searchParams.get('mobile') !== '1') {
+      res.setHeader('Set-Cookie', oauthCookie(req, state.nonce));
+    }
     const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
     url.searchParams.set('client_id', GOOGLE_CLIENT_ID);
     url.searchParams.set('redirect_uri', `${getBaseUrl(req)}/api/auth/google/callback`);
     url.searchParams.set('response_type', 'code');
     url.searchParams.set('scope', 'openid email profile https://www.googleapis.com/auth/calendar.events.readonly');
-    url.searchParams.set('state', state);
+    url.searchParams.set('state', state.value);
     url.searchParams.set('access_type', 'offline');
     url.searchParams.set('prompt', 'consent');
     return send(res, 200, { url: url.toString() });
@@ -946,7 +983,7 @@ async function handleApi(req, res, pathname) {
     let pageToken = '';
     do {
       if (pageToken) url.searchParams.set('pageToken', pageToken);
-      const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+      const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15_000) });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) return send(res, response.status, { error: payload.error?.message || 'Nao foi possivel carregar o Google Agenda' });
       events.push(...(payload.items || []));
@@ -1446,7 +1483,8 @@ async function serveStatic(req, res, pathname) {
       ? '/index.html'
       : pageRoutes[pathname] || pathname;
   const filePath = path.normalize(path.join(PUBLIC_DIR, requested));
-  if (!filePath.startsWith(PUBLIC_DIR)) return send(res, 403, 'Acesso negado', 'text/plain; charset=utf-8');
+  const relativePath = path.relative(PUBLIC_DIR, filePath);
+  if (relativePath.startsWith('..') || path.isAbsolute(relativePath)) return send(res, 403, 'Acesso negado', 'text/plain; charset=utf-8');
 
   try {
     const content = await fs.readFile(filePath);
@@ -1458,9 +1496,23 @@ async function serveStatic(req, res, pathname) {
 }
 
 const server = http.createServer(async (req, res) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  if (cookieSecure(req)) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
+  res.setHeader('Content-Security-Policy', [
+    "default-src 'self'", "script-src 'self' https://cdnjs.cloudflare.com", "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com",
+    "font-src 'self' data: https://fonts.gstatic.com https://cdnjs.cloudflare.com", "img-src 'self' data: https:",
+    "connect-src 'self'", "object-src 'none'", "frame-ancestors 'none'", "base-uri 'self'", "form-action 'self'"
+  ].join('; '));
   try {
     const url = new URL(req.url, `http://${req.headers.host}`);
     if (url.pathname.startsWith('/api/')) {
+      if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) && getCookieToken(req) && !getBearerToken(req) &&
+          req.headers.origin !== new URL(getBaseUrl(req)).origin) {
+        return send(res, 403, { error: 'Origem nao autorizada' });
+      }
       if (req.method === 'GET' && url.pathname !== '/api/auth/google/callback') {
         return await handleApi(req, res, url.pathname);
       }
@@ -1470,7 +1522,8 @@ const server = http.createServer(async (req, res) => {
     }
     await serveStatic(req, res, url.pathname);
   } catch (error) {
-    send(res, 500, { error: error.message || 'Erro interno' });
+    console.error('Falha na requisicao:', error);
+    send(res, 500, { error: 'Erro interno' });
   }
 });
 

@@ -9,12 +9,21 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.CreditCard
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.*
@@ -23,6 +32,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.asImageBitmap
@@ -30,10 +40,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 import org.json.JSONArray
 import java.net.URL
+import java.io.ByteArrayOutputStream
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -45,15 +60,37 @@ fun OverviewScreen(data: JSONObject, googleEvents: JSONArray, deviceEvents: JSON
     val transactions = data.array("transacoes").filter { it.optString("data").startsWith(month) }
     val income = transactions.filter { it.optString("tipo") == "entrada" }.sumOf { it.optDouble("val") }
     val expenses = transactions.filter { it.optString("tipo") == "saida" }.sumOf { kotlin.math.abs(it.optDouble("val")) }
+    val invested = data.array("investimentosCarteira").sumOf { it.optDouble("valor") }
     val result = income - expenses
     val show: (Double) -> String = { if (valuesVisible) money(it) else "R$ ••••" }
-    val upcoming = buildList {
+    val accounts = data.array("contasCartoes")
+    val accountsById = accounts.associateBy { it.optString("id") }
+    val dueItems = buildList {
+        data.array("casa").filter { it.optString("tipo") == "conta" && it.optString("status") != "feito" }.forEach {
+            val date = it.optString("vencimento")
+            if (validIsoDate(date)) add(OverviewDue(it.optString("nome", "Boleto"), date, it.optDouble("valor"), Icons.Default.ReceiptLong))
+        }
+        accounts.filter { it.optString("tipo") == "cartao" && it.optDouble("usado") > 0 }.forEach { card ->
+            val dueDay = card.optString("vencimento").toIntOrNull()
+            if (dueDay != null && dueDay in 1..31) add(OverviewDue(card.optString("nome", "Cartão"),
+                nextCardDueDate(dueDay), card.optDouble("usado"), Icons.Default.CreditCard))
+        }
+        data.array("faturas").filter { it.optLong("openCents") > 0 }.forEach { invoice ->
+            val date = invoice.optString("dueDate")
+            val card = accounts.find { it.optString("id") == invoice.optString("cardId") }
+            val name = card?.optString("nome")?.removeSuffix(" credito") ?: "Cartão"
+            if (validIsoDate(date)) add(OverviewDue("$name · ${invoicePeriod(invoice.optString("month"))}", date,
+                invoice.optLong("openCents") / 100.0, Icons.Default.CreditCard))
+        }
+    }.sortedBy { it.date }.take(3)
+    val upcomingEvents = buildList {
         googleEvents.objects().forEach { add(Triple(it.optString("inicio").take(10), it.optString("nome"), "Google Agenda")) }
         deviceEvents.objects().forEach { add(Triple(it.optString("inicio").take(10), it.optString("nome"), "Calendário do aparelho")) }
         data.array("trabalhos").filter { it.optString("tipo") != "Estudo" && it.optString("status") != "concluido" }.forEach {
             add(Triple(it.optString("inicio").take(10), it.optString("nome"), "Faculdade"))
         }
-    }.filter { it.first >= today() && it.second.isNotBlank() }.distinctBy { it.first to it.second }.sortedBy { it.first }.take(2)
+    }.filter { validIsoDate(it.first) && it.first >= today() && it.second.isNotBlank() }
+        .distinctBy { it.first to it.second }.sortedBy { it.first }.take(2)
 
     Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
         IconButton(onClick = { month = shiftMonth(month, -1) }, modifier = Modifier.size(38.dp)) { Icon(Icons.Default.ChevronLeft, contentDescription = "Mês anterior") }
@@ -61,82 +98,174 @@ fun OverviewScreen(data: JSONObject, googleEvents: JSONArray, deviceEvents: JSON
         IconButton(onClick = { month = shiftMonth(month, 1) }, modifier = Modifier.size(38.dp)) { Icon(Icons.Default.ChevronRight, contentDescription = "Próximo mês") }
     }
     InfoPanel {
-        Text("SALDO DISPONÍVEL", color = Muted, style = MaterialTheme.typography.labelMedium)
+        Text("Saldo disponível", color = Muted, style = MaterialTheme.typography.labelMedium)
         Spacer(Modifier.height(6.dp))
         Text(show(summary.optDouble("saldo")), color = Balance, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(18.dp))
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Spacer(Modifier.height(16.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OverviewAmount("↑ Entradas", show(income), Accent, Modifier.weight(1f))
-            OverviewAmount("↓ Gastos", show(expenses), Negative, Modifier.weight(1f))
-            OverviewAmount("Resultado", show(result), if (result >= 0) Positive else Negative, Modifier.weight(1f))
+        Spacer(Modifier.height(10.dp))
+        Surface(color = if (result >= 0) Positive.copy(alpha = 0.14f) else Negative.copy(alpha = 0.14f),
+            shape = RoundedCornerShape(6.dp)) {
+            Text("Resultado do mês  ${if (result >= 0 && valuesVisible) "+" else ""}${show(result)}",
+                color = if (result >= 0) Positive else Negative,
+                style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
         }
     }
-    Spacer(Modifier.height(14.dp))
+    Spacer(Modifier.height(10.dp))
+    FinanceComparisonChart(income, expenses, invested, valuesVisible)
+    Spacer(Modifier.height(12.dp))
     InfoPanel {
-        PageTitle("Próximos compromissos") { TextButton(onClick = onOpenCalendar) { Text("Ver agenda") } }
-        if (upcoming.isEmpty()) EmptyState("Nenhum compromisso próximo.")
-        upcoming.forEach { (date, title, source) -> SimpleRow(title, source, friendlyDate(date)) }
+        PageTitle("Próximos vencimentos") { TextButton(onClick = onOpenAccounts) { Text("Ver contas") } }
+        if (dueItems.isEmpty()) EmptyState("Nenhuma conta ou fatura pendente.")
+        dueItems.forEach { item ->
+            OverviewListRow(item.name, dueLabel(item.date), show(item.amount), item.icon, Accent)
+        }
     }
-    Spacer(Modifier.height(14.dp))
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OverviewStat("DESPESAS", show(expenses), "este mês", Negative, Modifier.weight(1f))
-        val goals = data.array("metas")
-        OverviewStat("METAS ATIVAS", goals.count { it.optDouble("atual") < it.optDouble("target") }.toString(),
-            "${goals.count { it.optDouble("atual") >= it.optDouble("target") }} concluídas", Balance, Modifier.weight(1f))
-        OverviewStat("FACULDADE", data.array("trabalhos").count { it.optString("tipo") != "Estudo" && it.optString("status") != "concluido" }.toString(),
-            "pendentes", Balance, Modifier.weight(1f))
-    }
-    Spacer(Modifier.height(14.dp))
-    InfoPanel {
-        PageTitle("Saídas e investimentos")
-        val expenseGroups = transactions.filter { it.optString("tipo") == "saida" }
-            .groupBy { it.optString("cat").ifBlank { "Outros" } }
-            .mapValues { (_, items) -> items.sumOf { kotlin.math.abs(it.optDouble("val")) } }
-        Distribution("SAÍDAS", expenseGroups, valuesVisible)
-        Spacer(Modifier.height(18.dp))
-        val investmentGroups = data.array("investimentosCarteira").groupBy { it.optString("tipo").ifBlank { "Outros" } }
-            .mapValues { (_, items) -> items.sumOf { it.optDouble("valor") } }
-        Distribution("INVESTIMENTOS", investmentGroups, valuesVisible)
-    }
-    Spacer(Modifier.height(14.dp))
+    Spacer(Modifier.height(12.dp))
     InfoPanel {
         PageTitle("Últimos lançamentos") { TextButton(onClick = onOpenMovements) { Text("Ver todos") } }
-        val recent = transactions.sortedByDescending { it.optString("data") }.take(4)
+        val recent = transactions.sortedByDescending { it.optString("data") }.take(5)
         if (recent.isEmpty()) EmptyState("Nenhuma movimentação neste mês.")
-        recent.forEach { item -> SimpleRow(item.optString("nome", "Lançamento"), item.optString("cat"),
-            show(kotlin.math.abs(item.optDouble("val"))), if (item.optString("tipo") == "entrada") Positive else Negative) }
-    }
-    Spacer(Modifier.height(14.dp))
-    InfoPanel {
-        PageTitle("Conta e cartão") { TextButton(onClick = onOpenAccounts) { Text("Ver contas") } }
-        val invoices = data.array("faturas").filter { it.optLong("openCents") > 0 }.sortedBy { it.optString("dueDate") }.take(2)
-        if (invoices.isEmpty()) EmptyState("Nenhuma fatura pendente.")
-        invoices.forEach { invoice -> SimpleRow("Fatura", "Vence ${invoice.optString("dueDate")}", show(invoice.optLong("openCents") / 100.0)) }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        SimpleRow("Patrimônio", "Contas, Lasttro Bank e investimentos", show(summary.optDouble("patrimonio")), Balance)
-    }
-}
-
-@Composable
-private fun OverviewAmount(label: String, value: String, color: Color, modifier: Modifier) {
-    Column(modifier) {
-        Text(label, color = Muted, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-        Text(value, color = color, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 2)
-    }
-}
-
-@Composable
-private fun OverviewStat(label: String, value: String, detail: String, color: Color, modifier: Modifier) {
-    Column(modifier) {
-        InfoPanel {
-            Text(label, color = Muted, style = MaterialTheme.typography.labelSmall, maxLines = 2, minLines = 2)
-            Spacer(Modifier.height(7.dp))
-            Text(value, color = color, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 2)
-            Text(detail, color = Muted, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        recent.forEach { item ->
+            val type = item.optString("tipo")
+            val isIncome = type == "entrada"
+            val isExpense = type == "saida"
+            val isTransfer = type == "transferencia"
+            val amount = if (type in listOf("transferencia", "pagamento_fatura"))
+                item.optLong("amountCents") / 100.0 else kotlin.math.abs(item.optDouble("val"))
+            val category = item.optString("cat")
+            val detail = if (isTransfer) {
+                val source = accountsById[item.optString("contaId")]?.optString("nome").orEmpty().ifBlank { "Origem" }
+                val target = accountsById[item.optString("toAccountId")]?.optString("nome").orEmpty().ifBlank { "Destino" }
+                "$source → $target · ${friendlyDate(item.optString("data"))}"
+            } else "${friendlyDate(item.optString("data"))} · $category"
+            OverviewListRow(item.optString("nome").ifBlank { if (isTransfer) "Transferência" else "Lançamento" },
+                detail, "${if (valuesVisible && isIncome) "+" else if (valuesVisible && isExpense) "-" else ""}${show(amount)}",
+                when { isTransfer -> Icons.Default.SwapHoriz; isIncome -> Icons.Default.TrendingUp; else -> transactionIcon(category) },
+                when { isTransfer -> Transfer; isIncome -> Positive; isExpense -> Negative; else -> Muted })
         }
     }
+    Spacer(Modifier.height(12.dp))
+    InfoPanel {
+        PageTitle("Calendário") { TextButton(onClick = onOpenCalendar) { Text("Ver todos") } }
+        if (upcomingEvents.isEmpty()) EmptyState("Nenhum evento próximo.")
+        upcomingEvents.forEach { (date, title, source) ->
+            OverviewListRow(title, source, friendlyDate(date), Icons.Default.CalendarMonth, Accent)
+        }
+    }
+}
+
+@Composable
+private fun FinanceComparisonChart(income: Double, expenses: Double, invested: Double, valuesVisible: Boolean) {
+    val slices = listOf(
+        Triple("Entradas", income.coerceAtLeast(0.0), Positive),
+        Triple("Saídas", expenses.coerceAtLeast(0.0), Negative),
+        Triple("Investimentos", invested.coerceAtLeast(0.0), Accent)
+    )
+    val total = slices.sumOf { it.second }
+    val emptyColor = MaterialTheme.colorScheme.outlineVariant
+    InfoPanel {
+        Text("Visão financeira", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(3.dp))
+        Text("Entradas e saídas do mês · carteira atual", color = Muted, style = MaterialTheme.typography.bodySmall)
+        Spacer(Modifier.height(18.dp))
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val wide = maxWidth >= 480.dp
+            val chart: @Composable () -> Unit = {
+                Canvas(Modifier.size(if (wide) 184.dp else 170.dp)) {
+                    if (!valuesVisible || total <= 0.0) {
+                        drawCircle(emptyColor)
+                    } else {
+                        var start = -90f
+                        slices.forEach { (_, value, color) ->
+                            if (value > 0) {
+                                val sweep = (value / total * 360.0).toFloat()
+                                drawArc(color, start, sweep, useCenter = true)
+                                start += sweep
+                            }
+                        }
+                    }
+                }
+            }
+            val legend: @Composable () -> Unit = {
+                Column(Modifier.fillMaxWidth()) {
+                    slices.forEach { (label, value, color) ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(10.dp).background(color, RoundedCornerShape(2.dp)))
+                            Text(label, modifier = Modifier.weight(1f).padding(start = 10.dp),
+                                style = MaterialTheme.typography.bodyMedium)
+                            Text(if (valuesVisible) money(value) else "R$ ••••", color = color,
+                                style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+            if (wide) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                    chart()
+                    Box(Modifier.weight(1f)) { legend() }
+                }
+            } else {
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    chart()
+                    Spacer(Modifier.height(14.dp))
+                    legend()
+                }
+            }
+        }
+    }
+}
+
+private data class OverviewDue(val name: String, val date: String, val amount: Double, val icon: ImageVector)
+
+private fun invoicePeriod(month: String): String = try {
+    val date = SimpleDateFormat("yyyy-MM", Locale.ROOT).apply { isLenient = false }.parse(month)!!
+    SimpleDateFormat("MMM/yy", Locale.forLanguageTag("pt-BR")).format(date)
+} catch (_: Exception) { month }
+
+private fun nextCardDueDate(day: Int): String {
+    val calendar = Calendar.getInstance()
+    val formatter = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT)
+    calendar.set(Calendar.DAY_OF_MONTH, day.coerceAtMost(calendar.getActualMaximum(Calendar.DAY_OF_MONTH)))
+    if (formatter.format(calendar.time) < today()) {
+        calendar.add(Calendar.MONTH, 1)
+        calendar.set(Calendar.DAY_OF_MONTH, day.coerceAtMost(calendar.getActualMaximum(Calendar.DAY_OF_MONTH)))
+    }
+    return formatter.format(calendar.time)
+}
+
+private fun dueLabel(date: String): String {
+    val parser = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).apply { isLenient = false }
+    val days = try { (parser.parse(date)!!.time - parser.parse(today())!!.time) / 86_400_000 } catch (_: Exception) { return date }
+    return when {
+        days < 0 -> "venceu há ${-days} ${if (days == -1L) "dia" else "dias"}"
+        days == 0L -> "vence hoje"
+        else -> "vence em $days ${if (days == 1L) "dia" else "dias"}"
+    }
+}
+
+private fun transactionIcon(category: String): ImageVector = when {
+    category.contains("aliment", true) || category.contains("mercado", true) -> Icons.Default.ShoppingCart
+    category.contains("saude", true) || category.contains("saúde", true) -> Icons.Default.Favorite
+    category.contains("educ", true) || category.contains("faculdade", true) -> Icons.Default.School
+    else -> Icons.Default.Payments
+}
+
+@Composable
+private fun OverviewListRow(title: String, detail: String, trailing: String, icon: ImageVector, color: Color) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(36.dp).background(color.copy(alpha = 0.14f), RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(19.dp))
+        }
+        Column(Modifier.weight(1f).padding(start = 10.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(detail, color = Muted, style = MaterialTheme.typography.bodySmall,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text(trailing, color = color, style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.padding(start = 8.dp))
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 }
 
 private val chartColors = listOf(Color(0xFFFF7845), Color(0xFF9660FA), Color(0xFF31C9D0), Color(0xFFFFBD36), Color(0xFF57D89F))
@@ -195,7 +324,9 @@ internal fun SimpleRow(title: String, detail: String, trailing: String, trailing
 
 @Composable
 fun AccountScreen(data: JSONObject, onPickPhoto: () -> Unit, onRemovePhoto: () -> Unit,
-                  darkTheme: Boolean, onThemeChange: (Boolean) -> Unit, onRefresh: () -> Unit, onLogout: () -> Unit) {
+                  darkTheme: Boolean, onThemeChange: (Boolean) -> Unit,
+                  biometricEnabled: Boolean, onBiometricChange: (Boolean) -> Unit,
+                  onRefresh: () -> Unit, onLogout: () -> Unit) {
     val user = data.optJSONObject("user") ?: JSONObject()
     val avatar = user.optString("avatar")
     val context = LocalContext.current
@@ -210,7 +341,17 @@ fun AccountScreen(data: JSONObject, onPickPhoto: () -> Unit, onRemovePhoto: () -
                     }
                     avatar.startsWith("https://") -> {
                         val connection = URL(avatar).openConnection().apply { connectTimeout = 8000; readTimeout = 8000 }
-                        connection.getInputStream().use(BitmapFactory::decodeStream)
+                        connection.getInputStream().use { input ->
+                            val bytes = ByteArrayOutputStream()
+                            val chunk = ByteArray(8192)
+                            while (bytes.size() <= 1_000_000) {
+                                val count = input.read(chunk)
+                                if (count < 0) break
+                                bytes.write(chunk, 0, count)
+                            }
+                            if (bytes.size() > 1_000_000) null
+                            else BitmapFactory.decodeByteArray(bytes.toByteArray(), 0, bytes.size())
+                        }
                     }
                     else -> null
                 }
@@ -243,6 +384,13 @@ fun AccountScreen(data: JSONObject, onPickPhoto: () -> Unit, onRemovePhoto: () -
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(selected = !darkTheme, onClick = { onThemeChange(false) }, label = { Text("Claro") })
             FilterChip(selected = darkTheme, onClick = { onThemeChange(true) }, label = { Text("Escuro") })
+        }
+    }
+    Spacer(Modifier.height(14.dp))
+    InfoPanel {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Desbloquear com digital", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            Switch(checked = biometricEnabled, onCheckedChange = onBiometricChange)
         }
     }
     Spacer(Modifier.height(20.dp))
